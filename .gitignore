@@ -8,3 +8,9 @@ roundtrip.cpp
 .vs/
 .vscode/
 
+
+*.bgra
+motion-*.mp4
+phases-*.png
+states-*.png
+*.log

@@ -1,45 +1,90 @@
-# FangTray 3.0.1
+<div align="center">
 
-[下载 Windows x64 版本](https://github.com/Rinryu-Xia/FangTray/releases/latest) · [安全说明](SECURITY.md) · [English](README.en.md) · [型号与测试范围](COMPATIBILITY.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
+# FangTray
 
-Windows 10 / 11 的雷蛇毒蝰与炼狱蝰蛇托盘工具。用一枚透明底的鼠标图标显示剩余电量，充电时附上闪电标记。纯有线鼠标显示供电状态。默认简体中文，支持英文。共享接收器和蓝牙仅可读取。原生 C++ / Win32，单文件运行，无需额外服务或管理员权限。
+**在 Windows 任务栏看雷蛇鼠标电量，点开就能调 DPI 和回报率。**
 
-![主面板与设置页，示例数据](preview-cn.png)
+适用于毒蝰 Viper 与炼狱蝰蛇 DeathAdder · Windows 10 / 11 x64 · 简体中文 / English
 
-图中当前回报率是 1000 Hz，500 Hz 是等待应用的选择。报告间隔按所选档位计算，不测量实际 USB 事件频率。
+<img src="tray.png" width="404" alt="深浅色任务栏上的电量、充电闪电和紧凑图标示例">
 
-## 使用
+**[下载 Windows 版](https://github.com/Rinryu-Xia/FangTray/releases/latest/download/ViperBattery.exe)**　·　[更新与校验](https://github.com/Rinryu-Xia/FangTray/releases/latest)　·　[查找我的型号](COMPATIBILITY.md)　·　[English](README.en.md)
 
-1. 将 `ViperBattery.exe` 放在固定目录运行。为兼容旧版启动项，保留了原文件名。若图标藏在托盘折叠区，可拖到任务栏。系统空间不足时自动使用紧凑图标。
-2. 左键打开主面板，点型号选择优先显示的鼠标。默认优先有线，无响应时尝试下一台。选择按型号保存，同时连着两只相同型号时无法单独指定。鼠标休眠时先移动鼠标，再点刷新。
-3. 选预设或输入 DPI 后点「应用」。也可以在输入框按回车，或用上下键按 50 调整。应用时 X、Y 设为同一个数。可用「填入上次」找回上一个相同轴值，再点应用。固件可能对数值取整。
-4. 点回报率档位，再点「应用回报率」。DPI 和回报率分开提交。基础档为 125、500、1000 Hz，部分接口增加 2000、4000、8000 Hz。高档依赖固件与接收器。切换可能让鼠标短时断开，重新连接后请检查当前值。
-5. 右键进入设置，可切换黑白线条、紧凑模式、中英文、登录自启及低电量提醒。低电量提醒默认关闭，开启后在未充电且电量 ≤15% 时通知一次，充电或恢复至 20% 后重置。Esc 返回或收起。
+</div>
 
-## 兼容性
+![从左至右依次为毒蝰无线模式、炼狱蝰蛇充电模式、设置页。图中为演示数据。](preview-cn.png)
 
-[兼容表](COMPATIBILITY.md)区分实机验证与协议适配。只有能读取对应设置时才启用调节。写入前重新核对设备路径、配置、DPI 和回报率，写入后读回实际值。设备未应答时无法保证更改未生效，请先刷新再操作。避免与其他鼠标软件同时更改同一设置。程序不自动套用历史值，也不承诺重启后固件仍保留设置。
+单文件运行，无需管理员权限或后台服务。默认是透明底、白色细线的鼠标图标，充电时数字旁会有闪电。可切换黑色线条、紧凑图标和 15% 低电提醒。上图为程序直接绘制的示例数据。[查看充电动效](https://github.com/Rinryu-Xia/FangTray/releases/download/v3.2.0/motion-cn.mp4)
 
-电量通常每 5 秒读取，隐藏时稳定设备的 DPI 与回报率通常约每 15 秒刷新。纯有线或离线时后台约 12 秒一次。插拔、唤醒、展开面板与手动刷新会重新扫描。蓝牙依赖 Windows 更新，详见兼容表。
+## 开始使用
 
-## 从源码构建
+1. 下载 `ViperBattery.exe` 并放到固定目录。文件名沿用早期版本，方便保留已有的启动项。程序尚未做数字签名，运行前可按[安全说明](SECURITY.md)核对 SHA-256。
+2. 双击运行。图标若在右下角的 **∧** 里，把它拖到任务栏常驻区。**左键**打开面板，**右键**进入设置。
+3. 同时连接多只鼠标时，点面板顶部的型号，选择自动切换或优先显示的型号。自动模式优先有线设备。绿色圆点标记当前显示的鼠标，勾号标记偏好。暂不区分两只相同型号的鼠标。
 
-在 Windows x64 安装带 g++、windres 的 MinGW-w64，将 bin 目录加入 PATH。解压全部文件后在源目录的 PowerShell 运行
+**升级**　右键图标 → 退出插件 → 用新版覆盖原路径的程序，再双击启动。偏好和原路径的登录启动项会保留。
+
+**卸载**　关闭「登录时自动启动」，退出后删除程序。[偏好存储位置](SECURITY.md#本地数据)
+
+## 我的鼠标能用哪些功能？
+
+| 连接方式 | 托盘和面板 | 调节功能 |
+| --- | --- | --- |
+| 可充电鼠标的 USB 数据线或 2.4 GHz 接收器 | 电量与设备报告的充电状态 | 读到当前值后开放对应调节 |
+| 干电池鼠标的 2.4 GHz 接收器 | 电量、低电提醒 | 取决于型号 |
+| 纯有线型号 | USB 供电标记 | 视型号支持 DPI 和回报率 |
+| 共享接收器 `00B3`、部分蓝牙设备 | 实验性读取 | 只读 |
+
+[完整兼容表](COMPATIBILITY.md)列出 **26 个型号配置和 41 个 USB 产品 ID**。目前有 DeathAdder V3 Pro、Viper V3 Pro SE 的实机记录，其他配置仍需用户验证。高回报率还取决于接收器和固件。
+
+## 调节手感
+
+| 操作 | 方法 |
+| --- | --- |
+| 更改 DPI | 选预设、点 ± 或输入整数。用 ↑ / ↓ 每次调 50，点「应用 DPI」或在输入框按 Enter。X、Y 会设为同一个值。 |
+| 更改回报率 | 选档后点「应用回报率」。显示的报告间隔按 `1000 ÷ Hz` 计算，只代表理论间隔。 |
+| 取消选择 | 箭头左侧是当前值，右侧是待应用值。点这一行的 × 即可取消。两项分别提交。 |
+| 找回上次 DPI | 确认修改成功后，点「填入上次」再应用。换鼠标会清除记录。 |
+| 键盘导航 | Tab / Shift + Tab 切换焦点，← / → 切换同组档位，Esc 返回或收起。 |
+
+程序在提交前复核设备身份和当前值，提交后读回确认。请避免多个鼠标工具同时修改设置。如出现短暂断连、固件取整或未确认提示，请先刷新读数。程序不会在启动时自动写入上次的设置。
+
+## 常见问题
+
+<details>
+<summary>切换窗口时图标被遮住，或者只显示小图标</summary>
+
+宽图标会随窗口切换校准位置，在任务栏空间不足时自动回退到紧凑图标。可在「设置」打开「紧凑显示」，直接使用 Windows 托盘图标。如果问题持续，请[反馈显示问题](https://github.com/Rinryu-Xia/FangTray/issues/new?template=display.yml)，注明缩放比例、任务栏设置和复现步骤。
+
+</details>
+
+<details>
+<summary>电量停在旧值、显示横线、调节不可用</summary>
+
+先移动鼠标唤醒，再点面板右下角刷新。尝试原装接收器或支持数据传输的 USB 线，并对照[兼容表](COMPATIBILITY.md)的 PID。通常每 5 秒读取电量，收起后纯有线或离线设备约 12 秒一次。蓝牙电量依赖 Windows 更新。低电提醒默认关闭，开启后在未充电且电量不超过 15% 时提醒，充电或恢复至 20% 后重置。
+
+需要进一步诊断时，见[生成本地日志](CONTRIBUTING.md#设备反馈)。[反馈设备问题](https://github.com/Rinryu-Xia/FangTray/issues/new?template=device.yml)
+
+</details>
+
+<details>
+<summary>怎么关闭动效？后台会一直画动画吗？</summary>
+
+右键 → 设置 → 关闭「界面动效」。Windows 禁用动画时也会停止。只有充电且未充满、主面板可见时，电量环外侧才会循环播放流光。内圈表示真实电量。托盘图标始终静止。
+
+</details>
+
+## 开发与验证
+
+使用带 `g++` 和 `windres` 的 MinGW-w64，在 Windows x64 源码目录中运行
 
 ```powershell
 .\build.cmd
 .\test.cmd
 ```
 
-构建生成 `ViperBattery.exe`，测试使用模拟 HID 应答和屏幕外窗口，覆盖设备表、回报率编码、校验失败、DPI 边界、面板交互和 GDI 资源。运行中的程序请先从设置退出，再覆盖同一路径的文件。请在本地运行测试。
-
-## 诊断和卸载
-
-若设备不可用，请核对 PID，尝试原装接收器或数据线，检查是否有其他程序占用设备。需要日志时先从设置退出，在可写目录运行 `.\ViperBattery.exe --check`。若日志文件已存在，请先将其移走。前 8 次采样写入当前目录的 `native-check.txt`，包括型号、PID、连接、电量、DPI、回报率及托盘状态。共享接收器记录所识别的配对 PID。提交问题前自行检查日志，不要上传序列号或完整设备路径。
-
-程序不联网，不收集按键或鼠标轨迹。偏好保存在 `HKCU\Software\ViperBatterySE`，登录自启使用当前用户 Run 项 `ViperMouseBatterySE`。卸载前先关闭登录自启、退出，再删除程序。偏好可保留，或自行移除上述偏好键。
+[构建、预览与反馈](CONTRIBUTING.md)　·　[性能实测](PERFORMANCE.md)　·　[更新记录](CHANGELOG.md)　·　[安全与隐私](SECURITY.md)　·　[MIT 许可证](LICENSE)
 
 ## 来源与授权
 
 项目独立实现，未获 Razer 背书。产品名称及商标归相应权利人。设备 ID、协议和上限参考 [OpenRazer 设备表](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.h)、[驱动命令](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c)、[报文结构](https://github.com/openrazer/openrazer/blob/master/driver/razerchromacommon.c)、[型号信息](https://github.com/openrazer/openrazer/blob/master/daemon/openrazer_daemon/hardware/mouse.py)和[接收器说明](https://github.com/openrazer/openrazer/wiki/Unknown-commands)。蓝牙属性参考 [battery-deck](https://github.com/nmkha16/battery-deck) 和 [Windows SDK](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/devquery.h)。这些项目各自的授权保持不变。FangTray 原创代码使用 [MIT 许可证](LICENSE)。
-

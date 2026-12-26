@@ -1,10 +1,18 @@
-# FangTray 3.0 · 设备兼容表 / Device matrix
+# FangTray 3.2 · 设备兼容表 / Device matrix
+
+[返回首页](README.md) · [English](README.en.md) · [反馈型号或读数](https://github.com/Rinryu-Xia/FangTray/issues/new?template=device.yml)
 
 26 个型号配置，41 个 USB 产品 ID（VID 1532）。这是程序的协议覆盖范围，实机验证记录单列如下。
 
-- **DeathAdder V3 Pro · 00C3** 实机验证 2.4 GHz 电量、DPI 读取、回报率 1000 → 500 → 1000 Hz，每次均读回确认。写命令应答未完整匹配，判断结果依据设备后续读数。未实测更高档位及断电后持久性。
-- **Viper V3 Pro SE · 00DE / 00DF** 先前版本实测有线充电与无线电量。本版回报率写入待实测。
+- **DeathAdder V3 Pro · 00C3** 先前版本实机验证 2.4 GHz 电量、DPI 读取、回报率 1000 → 500 → 1000 Hz，每次均读回确认。写命令应答未完整匹配，判断结果依据设备后续读数。未实测更高档位及断电后持久性。
+- **Viper V3 Pro SE · 00DE / 00DF** 先前版本实测有线充电与无线电量。回报率写入待实测。
 - 其余型号均待实机验证。本版未在实机上改动 DPI。模拟测试检查编码及软件逻辑，不能证明固件接受对应命令。
+
+## 如何查找 / Find your mouse
+
+在设备管理器中找到鼠标或接收器，打开「属性 → 详细信息 → 硬件 ID」。确认含有 `VID_1532`，搜索 `PID_` 后的四位数字。插线和无线使用的 PID 可能不同。★ 标在具体连接接口后，同一型号另一种连接的档位可能更少。
+
+Find `VID_1532` in Device Manager → Properties → Details → Hardware IDs and search for the four digits after `PID_`. USB and wireless modes can have different IDs. USB means bus power, 充电 means rechargeable and 换电池 means replaceable cells.
 
 ## 接口与档位 / Interfaces and rates
 

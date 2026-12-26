@@ -1,0 +1,26 @@
+name: 托盘与界面 / Tray and display
+description: 图标消失、闪动、错位、文字模糊、交互或性能问题
+title: "[界面] "
+body:
+  - type: markdown
+    attributes:
+      value: 请勿提供用户名、完整桌面截图、序列号或设备路径。安全问题请使用 [私密报告](https://github.com/Rinryu-Xia/FangTray/security/advisories/new)。
+  - type: input
+    id: version
+    attributes:
+      label: FangTray 和 Windows 版本 / Versions
+      placeholder: FangTray 3.2.0，Windows 11
+    validations:
+      required: true
+  - type: input
+    id: display
+    attributes:
+      label: 显示与任务栏设置 / Display and taskbar
+      placeholder: 双屏，主屏 125%，副屏 100%，黑色线条，宽图标，任务栏未自动隐藏
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤、实际和预期表现 / Reproduction and expected result
+      description: 如切换到紧凑模式或关闭界面动效后表现有变化，可一并说明。
+    validations:
+      required: true

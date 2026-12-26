@@ -17,7 +17,7 @@ struct Reading {
     bool readOnly()const{return bluetooth || (profile && byId(profile->id)!=profile);}
     bool powered()const{return profile && profile->link==Cable;}
     bool online()const{return level>=0 || x || hz;}
-    bool wired=false, charging=false, bluetooth=false;
+    bool wired=false, charging=false, bluetooth=false, verified=false;
     wchar_t path[512]={};
     bool matches(const Reading& other) const {
         return model==other.model && x==other.x && y==other.y && !_wcsicmp(path,other.path);
@@ -27,8 +27,8 @@ struct Reading {
         if(powered() && online())return tr(L"USB 供电",L"USB power");
         if(level<0 && online())return tr(L"暂无电量",L"Battery unavailable");
         if(level<0) return model?tr(L"等待唤醒",L"Asleep"):tr(L"未连接",L"Disconnected");
-        if(charging)return tr(L"充电中",L"Charging");
         if(level==100)return tr(L"已充满",L"Full charge");
+        if(charging)return tr(L"充电中",L"Charging");
         return wired?tr(L"有线供电",L"USB power"):tr(L"电池供电",L"On battery");
     }
 };
@@ -93,7 +93,7 @@ inline int readRate(HANDLE h,const Profile& profile){
     return 0;
 }
 inline bool changeRate(HANDLE h,const Profile& profile,int rate){
-    if(!profile.offers(rate))return false;
+    if(byId(profile.id)!=&profile || !profile.offers(rate))return false;
     Report packet;
     if(profile.type==Standard){
         packet.data[9]=BYTE(1000/rate);
@@ -108,7 +108,7 @@ inline bool changeRate(HANDLE h,const Profile& profile,int rate){
     return stored.transmit(h,profile.type==ExtendedFF?255:31,0,0x40,2);
 }
 inline bool changeDpi(HANDLE h,const Profile& profile,int value){
-    if(value<100 || value>limitOf(profile.model))return false;
+    if(byId(profile.id)!=&profile || value<100 || value>limitOf(profile.model))return false;
     Report packet;
     // Set the active sensitivity only. Do not rewrite the DPI stage table.
     packet.data[9]=0;
@@ -207,8 +207,11 @@ class MouseReader {
         HidD_FreePreparsedData(ptr);
         return result==HIDP_STATUS_SUCCESS && caps.UsagePage==1 && caps.Usage==2 && caps.FeatureReportByteLength==91;
     }
-    static bool inspect(HANDLE h,const Request& job,Reading& r){
-        if(!compatible(h))return false;
+#ifdef FANG_TEST
+public:
+#endif
+    static bool exchange(HANDLE h,const Request& job,Reading& r){
+        r.verified=false;
         Report packet;
         auto& profile=*r.profile;
         if(profile.link!=Cable){
@@ -239,10 +242,10 @@ class MouseReader {
             Sleep(retry?95:45);
             if(job.rate){
                 r.hz=readRate(h,profile);
-                if(job.rate==r.hz)break;
+                if(job.rate==r.hz){r.verified=true;break;}
             }else{
                 readDpi(h,r);
-                if(job.target==r.x && job.target==r.y)break;
+                if(job.target==r.x && job.target==r.y){r.verified=true;break;}
             }
         }
         return true;
@@ -278,7 +281,7 @@ public:
                     samePair=actual && actual->model==r.model;
                     if(!samePair)scanned=0;
                 }
-                bool success=samePair && inspect(h,job,r);
+                bool success=samePair && compatible(h) && exchange(h,job,r);
                 CloseHandle(h);
                 if(success)return r;
             }
