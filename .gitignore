@@ -1,0 +1,10 @@
+*.o
+*.exe
+*.zip
+native-check.txt
+demo.png
+preview.png
+roundtrip.cpp
+.vs/
+.vscode/
+
