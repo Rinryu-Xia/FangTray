@@ -37,7 +37,20 @@
 
 测试与基准程序使用模拟设备应答和屏幕外窗口，无需连接真鼠标。提交性能对比时请写明版本、场景、屏幕 DPI、预热与采样时间，区分私有内存和工作集。实际任务栏的遮挡、缩放与对比度仍需在桌面上核验。
 
-`ci/windows.yml` 是可选的只读构建检查模板，默认不运行，也不发布软件。
+## Windows 自动检查
+
+[Windows checks](https://github.com/Rinryu-Xia/FangTray/actions/workflows/windows.yml) 在推送和拉取请求时运行。有写入权限的维护者也可在该页面选择 **Run workflow**，指定分支后手动运行。
+
+[工作流](.github/workflows/windows.yml) 使用 GitHub 托管的标准 `windows-2025` 环境，校验 WinLibs GCC 16.1.0 x64 压缩包的 SHA-256，再分别执行构建、模拟回归和双语预览。它只申请仓库内容读取权限，不保留检出凭据，不发布正式版本。更新工具链时请同时核对下载地址、校验值和版本号，引用的 Actions 要固定到完整提交 SHA。
+
+打开一次运行的 **Summary → Artifacts** 查看产物，保留 3 天。
+
+| 产物 | 内容 |
+| --- | --- |
+| `FangTray-windows-x64` | 检查成功后提供 `ViperBattery.exe` 和 `SHA256SUMS.txt`。日常使用请下载[正式版](https://github.com/Rinryu-Xia/FangTray/releases/latest)。 |
+| `windows-evidence` | 工具链、构建、模拟测试和预览日志。成功时含 18 张 PNG，失败时尽量保留已生成的证据。 |
+
+排查失败时先看首个失败步骤和对应日志。若构建成功但模拟测试失败，仍会尝试生成预览，整次检查保持失败。可在本地运行“在 Windows 上构建”中的对应命令复现。CI 不连接实体鼠标，不运行 `--check`。请勿把个人诊断文件、真实设备路径或桌面截图加入上传列表。
 
 ## 提交代码
 

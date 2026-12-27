@@ -2,6 +2,8 @@
 
 # FangTray
 
+[![Windows 构建与模拟测试](https://github.com/Rinryu-Xia/FangTray/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/Rinryu-Xia/FangTray/actions/workflows/windows.yml?query=branch%3Amain)
+
 **在 Windows 任务栏看雷蛇鼠标电量，点开就能调 DPI 和回报率。**
 
 适用于毒蝰 Viper 与炼狱蝰蛇 DeathAdder · Windows 10 / 11 x64 · 简体中文 / English

@@ -2,6 +2,8 @@
 
 # FangTray
 
+[![Windows build and simulated tests](https://github.com/Rinryu-Xia/FangTray/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/Rinryu-Xia/FangTray/actions/workflows/windows.yml?query=branch%3Amain)
+
 **See your Razer mouse battery in the Windows tray. Click to adjust DPI and polling rate.**
 
 Viper and DeathAdder series · Windows 10 / 11 x64 · 简体中文 / English
