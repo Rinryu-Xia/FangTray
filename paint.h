@@ -265,48 +265,201 @@ struct Canvas {
     }
 };
 
-// Draw tray art on a premultiplied, completely transparent DIB.
-void trayArt(Graphics& g,int pixels,bool wide,bool white,const Reading& s){
-    Canvas a(g,pixels/16.f);
-    ARGB c=white?0xffffffff:0xff000000;
-    bool charge=s.charging;
-    int cut=s.level==100?4:s.level<10?8:5;
-    float offset=wide?(charge?(s.level<10?3:0):(s.level<10?5:2)):0;
-    float w=charge?9:11,h=wide?(charge?14:16):15,y=wide && charge?1:0;
-    if(!wide)g.ExcludeClip(Rect(cut,7,16-cut,9));
-    a.box(offset+.5f,y+.5f,w-1,h-1,(w-1)/2,0,c);
-    a.stroke(offset+w/2,y+h*.21f,offset+w/2,y+h*.38f,c,1);
-    g.ResetClip();
-    float x=wide?offset+(charge?11:14):cut+1;
-    float width=wide?(s.level<10?6:charge?12:14):15-cut;
-    float top=wide?3:8, height=wide?10:8;
-    if(s.powered() && s.online()){
-        float center=x+width/2;
-        a.stroke(center-2,top+1,center-2,top+3,c,1);
-        a.stroke(center+2,top+1,center+2,top+3,c,1);
-        a.box(center-3,top+3,6,3,1,c);
-        a.stroke(center,top+6,center,top+height,c,1);
-    }else if(s.level<0)a.stroke(x,top+height/2,x+6,top+height/2,c,1);
-    else {
-        wchar_t n[8];
-        StringCchPrintfW(n,8,L"%d",s.level);
-        FontFamily family(wide?L"Segoe UI":L"Segoe UI Semibold");
-        GraphicsPath path;
-        path.AddString(n,-1,&family,FontStyleRegular,32,PointF(0,0),StringFormat::GenericTypographic());
-        RectF b;path.GetBounds(&b);
-        if(b.Height>0 && b.Width>0){
-            float sx=fminf(width/b.Width,height/b.Height),sy=height/b.Height;
-            Matrix m(sx,0,0,sy,x+(width-b.Width*sx)/2-b.X*sx,top-b.Y*sy);
-            path.Transform(&m);
-            SolidBrush brush(c);
-            g.FillPath(&brush,&path);
+enum IconStyle { SystemInk, Soft, Crisp, Pixel, Capsule, StyleCount };
+inline const wchar_t* styleName(IconStyle style){
+    switch(style){
+    case SystemInk:return tr(L"系统",L"System");
+    case Soft:return tr(L"A   圆润",L"A   Soft");
+    case Crisp:return tr(L"B   清晰",L"B   Crisp");
+    case Pixel:return tr(L"C   像素",L"C   Pixel");
+    default:return tr(L"D   高对比",L"D   Contrast");
+    }
+}
+
+// Hand-fitted 5 x 7 numerals. Round both cell edges to device pixels so
+// adjacent cells never produce a transparent seam on fractional scales.
+void pixelNumber(Graphics& g,int number,float x,float y,float w,float h,ARGB ink,float scale){
+    static constexpr BYTE rows[10][7]={
+        {14,17,17,17,17,17,14},{2,6,2,2,2,2,7},{14,17,1,2,4,8,31},
+        {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
+        {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},{14,17,17,15,1,1,14}
+    };
+    const int digits=number==100?3:number<10?1:2;
+    int logical=digits==3?15:digits*6-1;
+    float step=min(w/logical,h/7);
+    x+=(w-logical*step)*.5f;
+    y+=(h-step*7)*.5f;
+    auto px=[=](float a){return roundf(a*scale)/scale;};
+    auto state=g.Save();
+    g.SetSmoothingMode(SmoothingModeNone);
+    SolidBrush b(ink);
+    int left=0;
+    for(int n=0;n<digits;n++){
+        int digit=number/(digits-n==3?100:digits-n==2?10:1)%10;
+        const int cut=digits==3 && n==0?2:0;
+        for(int row=0;row<7;row++)for(int col=cut;col<5;col++){
+            if(!(rows[digit][row]&(16>>col)))continue;
+            float a=x+(left+col-cut)*step,t=y+row*step;
+            g.FillRectangle(&b,px(a),px(t),px(a+step)-px(a),px(t+step)-px(t));
+        }
+        left+=6-cut;
+    }
+    g.Restore(state);
+}
+
+// Condensed numerals with a full-height stem and open counters. All digits
+// share one physical baseline. The '1' in 100 has its own narrower advance.
+void crispNumber(Graphics& g,int number,float x,float y,float w,float h,ARGB ink,float scale,bool systemInk){
+    int count=number==100?3:number<10?1:2;
+    float advance=count==3?5.f:count==2?6.f:6.5f;
+    float total=advance*count+(count-1)-(count==3?2:0);
+    float sx=min(1.15f,w/total);
+    auto px=[=](float a){return roundf(a*scale)/scale;};
+    float left=x+(w-total*sx)*.5f;
+    for(int i=0;i<count;i++){
+        int d=number/(count-i==3?100:count-i==2?10:1)%10;
+        float span=(advance-(count==3 && !i?2:0))*sx;
+        float weight=systemInk?max(1.f,roundf(scale))/scale:min(h*.18f,count==3?1.55f:1.7f);
+        float l=px(left)+weight/2,r=px(left+span)-weight/2,t=px(y)+weight/2,b=px(y+h)-weight/2;
+        float cx=(l+r)/2,cy=(t+b)/2;
+        if(systemInk)cy=px(cy-weight*.5f)+weight*.5f;
+        GraphicsPath shape;
+        if(!d)roundRect(shape,l,t,r-l,b-t,(r-l)*.49f);
+        if(d==1){
+            if(count==3){shape.AddLine(l,t+1,r,t);shape.AddLine(r,t,r,b);}
+            else{float stem=systemInk?px(cx-.5f*weight)+weight*.5f:cx+.4f;
+                shape.AddLine(l+.6f,t+1.6f,stem,t);shape.AddLine(stem,t,stem,b);
+                shape.StartFigure();shape.AddLine(l+.35f,b,r-.35f,b);}
+        }
+        if(d==2){
+            shape.AddBezier(l,t+1.3f,l+.7f,t-.9f,r,t-.7f,r,t+1.5f);
+            shape.AddBezier(r,t+1.5f,r,cy,cx,cy+.8f,l,b);
+            shape.AddLine(l,b,r,b);
+        }
+        if(d==3){
+            shape.AddBezier(l,t+.55f,r-.6f,t-1.f,r+2.f,cy-.6f,cx-.35f,cy);
+            shape.AddBezier(cx-.35f,cy,r+2.4f,cy+.1f,r+.1f,b+1.f,l,b-.45f);
+        }
+        if(d==4){
+            float rx=systemInk?r-1.f/scale:r-.7f;
+            shape.AddLine(rx,b,rx,t);shape.AddLine(rx,t,l,cy+1.25f);shape.AddLine(l,cy+1.25f,r+.3f,cy+1.25f);
+        }
+        if(d==5){
+            float offset=systemInk?0.f:.35f;
+            shape.AddLine(r,t,l+offset,t);shape.AddLine(l+offset,t,l,cy-.65f);
+            shape.AddBezier(l,cy-.65f,r+1.5f,cy-2.f,r+1.5f,b+1.6f,l,b-.35f);
+        }
+        GraphicsState rotation=0;
+        if(d==6 || d==9){
+            if(d==9){rotation=g.Save();g.TranslateTransform(cx,cy);g.RotateTransform(180);g.TranslateTransform(-cx,-cy);}
+            shape.AddBezier(r-.4f,t,l+.75f,t-.4f,l,t+2.f,l,cy+1.f);
+            shape.AddBezier(l,cy+1.f,l,b+.8f,r,b+.8f,r,cy+1.6f);
+            shape.AddBezier(r,cy+1.6f,r,cy-1.3f,l+.5f,cy-1.1f,l,cy+1.f);
+        }
+        if(d==7){shape.AddLine(l,t,r,t);shape.AddLine(r,t,l+.85f,b);}
+        if(d==8){
+            shape.AddEllipse(l+.15f,t,r-l-.3f,cy-t-.1f);
+            shape.StartFigure();shape.AddEllipse(l,cy,r-l,b-cy);
+        }
+        Pen pen(ink,weight);
+        pen.SetLineJoin(LineJoinRound);
+        pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+        g.DrawPath(&pen,&shape);
+        if(d==9)g.Restore(rotation);
+        left+=span+sx;
+    }
+}
+
+// Render in logical units on a premultiplied DIB. No opposite-color edge.
+void trayArt(Graphics& g,int pixels,bool wide,bool white,const Reading& s,IconStyle style=SystemInk){
+    auto state=g.Save();
+    const float scale=pixels/16.f;
+    Canvas a(g,scale);
+    ARGB ink=white?0xffffffff:0xff000000;
+    const bool charge=s.charging;
+    const bool plate=style==Capsule;
+    const bool native=style==SystemInk;
+    auto px=[=](float value){return roundf(value*scale)/scale;};
+    const float pad=plate?1.f:0.f;
+    if(plate){
+        a.box(0,0,wide?32:16,16,wide?5:3,white?0xfff4f7fa:0xff101820);
+        ink=white?0xff101820:0xfff4f7fa;
+    }
+    float x=0,w=0,y=0,h=0;
+    float thickness=native?max(1.f,roundf(scale))/scale:style==Soft?1.3f:style==Pixel?1.55f:1.65f;
+    const bool three=s.level==100;
+    const bool single=s.level<10;
+    float mw=wide?(charge?8.f:10.f):9.f;
+    float mx=wide?(single?3.f:charge?.5f:1.f)+pad:pad+.3f;
+    float my=wide?pad+.4f:pad+.2f;
+    float mh=wide?16-2*my:14-2*pad;
+    if(!wide){
+        x=three?1.f:single?7.f:plate?2.f:3.f;
+        w=16-x-pad;
+        y=7;h=9-pad;
+        if(three && plate){x=1;w=14;}
+    }else{
+        x=mx+mw+(charge?1.5f:2.f);
+        w=(charge?25.f:31.f)-x-pad;
+        if(single)w=8;
+        y=2.5f;h=11;
+    }
+    if(native){
+        // At 100% the tray uses one fully opaque pixel for a straight stem.
+        // Snap the outside of the mouse and the baseline, not its centre.
+        mx=px(wide?(charge?0.f:single?3.f:1.f):0.f);
+        my=0;
+        mw=px(wide?(charge?9.f:11.f):9.f);
+        mh=px(wide?16.f:14.f);
+        if(wide){
+            x=mx+mw+px(2);
+            w=(charge?px(25):px(32))-x;
+            if(single)w=px(8);
+            y=px(2);h=px(14)-y;
         }
     }
-    if(charge){
-        auto state=g.Save();
-        g.TranslateTransform(wide?25-offset:10.5f,wide?2.3f:.3f);
-        g.ScaleTransform(wide?.68f:.52f,wide?.82f:.47f);
-        a.lightning(0,0,c);
-        g.Restore(state);
+    auto m=g.Save();
+    if(!wide)g.ExcludeClip(RectF(native && three?1.55f:x-.65f,y-.75f,18,12));
+    GraphicsPath mouse;
+    roundRect(mouse,mx+thickness*.5f,my+thickness*.5f,mw-thickness,mh-thickness,(mw-thickness)*.49f);
+    Pen outline(ink,thickness);
+    g.DrawPath(&outline,&mouse);
+    if(native){
+        SolidBrush wheel(ink);
+        g.FillRectangle(&wheel,px(mx+(mw-thickness)/2),px(wide?3:2),thickness,px(3));
+    }else a.stroke(mx+mw/2,my+3.1f,mx+mw/2,my+(wide?5.5f:4.65f),ink,thickness);
+    g.Restore(m);
+    if(s.powered() && s.online()){
+        float center=x+w/2;
+        a.stroke(center-2,y+.7f,center-2,y+3,ink,1.45f);
+        a.stroke(center+2,y+.7f,center+2,y+3,ink,1.45f);
+        a.box(center-3.5f,y+2.8f,7,3.2f,1,ink);
+        a.stroke(center,y+5,center,y+h-.65f,ink,1.55f);
+    }else if(s.level<0)a.stroke(x+1,y+h/2,x+w-1,y+h/2,ink,1.6f);
+    else if(style==Pixel)pixelNumber(g,s.level,x,y,w,h,ink,scale);
+    else if(style!=Soft)crispNumber(g,s.level,x,y,w,h,ink,scale,native);
+    else{
+        wchar_t n[8];
+        StringCchPrintfW(n,8,L"%d",s.level);
+        FontFamily family(L"Segoe UI Semibold");
+        GraphicsPath path;
+        path.AddString(n,-1,&family,FontStyleRegular,32,PointF(0,0),StringFormat::GenericTypographic());
+        RectF bounds;path.GetBounds(&bounds);
+        if(bounds.Height>0 && bounds.Width>0){
+            float sx=fminf(w/bounds.Width,h/bounds.Height),sy=h/bounds.Height;
+            Matrix transform(sx,0,0,sy,x+(w-bounds.Width*sx)/2-bounds.X*sx,y-bounds.Y*sy);
+            path.Transform(&transform);
+            SolidBrush brush(ink);
+            g.FillPath(&brush,&path);
+        }else crispNumber(g,s.level,x,y,w,h,ink,scale,native);
     }
+    if(charge){
+        g.TranslateTransform(wide?(single?22.f:26.1f)-pad:10.5f-pad*.5f,wide?2.4f:.1f+pad);
+        g.ScaleTransform(wide?.56f:.50f,wide?.8f:plate?.36f:.435f);
+        if(native){
+            PointF bolt[]={{7.8f,0},{.8f,7.7f},{4.6f,7.7f},{2.8f,14},{9.5f,5.6f},{5.8f,5.6f}};
+            SolidBrush b(ink);g.FillPolygon(&b,bolt,6);
+        }else a.lightning(0,0,ink);
+    }
+    g.Restore(state);
 }

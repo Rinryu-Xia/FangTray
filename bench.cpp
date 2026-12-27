@@ -14,7 +14,7 @@ static UINT testDpi=96;
 #include <vector>
 #include <cstdio>
 namespace Bench {
-int polls=0,layouts=0,frames=0,cycles=0;
+int polls=0,layouts=0,frames=0,cycles=0,scans=0;
 LARGE_INTEGER hz;
 std::vector<double> durations;
 int mode;
@@ -38,6 +38,7 @@ void finishPoll(){
     if(!busy)return;
     assert(!job.target && !job.rate);
     polls++;
+    if(job.scan)scans++;
     result=ui.data;
     received();
 }
@@ -54,6 +55,14 @@ LRESULT CALLBACK route(HWND w,UINT m,WPARAM wp,LPARAM lp){
     if(m==WM_TIMER){
         if(wp==layoutTimer)layouts++;
         if(wp==6)frames++;
+        if(wp==92){
+            // Change the preview and mock tray without writing preferences.
+            ui.style=IconStyle((int(ui.style)+1)%StyleCount);
+            tray.update(ui,true);
+            repaint();
+            cycles++;
+            return 0;
+        }
         if(wp==91){
             if(IsWindowVisible(w))ShowWindow(w,SW_HIDE);
             else{openPanel(Main);cycles++;finishPoll();}
@@ -85,6 +94,7 @@ int wmain(int argc,wchar_t** argv){
     if(testDpi<96 || testDpi>288)return 2;
     mode=_wtoi(argv[1]);
     int rounds=_wtoi(argv[2]),secs=_wtoi(argv[3]);
+    if(mode<0 || mode>7 || rounds<1 || rounds>100 || secs<1 || secs>3600)return 2;
     SetProcessDPIAware();
     ULONG_PTR token;
     GdiplusStartupInput in;
@@ -109,28 +119,30 @@ int wmain(int argc,wchar_t** argv){
         ui.data.hz=1000;ui.data.charging=ui.data.wired=mode==3;
         ui.data.profile=byId(mode==3?L"00c2":L"00c3");
     }
-    if(mode>=2)openPanel(mode==4?Preferences:Main);else poll(true);
+    ui.compact=mode==7;
+    if(mode>=2 && mode!=7)openPanel(mode==4?Preferences:mode==6?Appearance:Main);else poll(true);
     finishPoll();
-    SetTimer(host,layoutTimer,800,nullptr);
+    if(!ui.compact)SetTimer(host,layoutTimer,800,nullptr);
+    if(mode==6)SetTimer(host,92,250,nullptr);
     if(mode==5)SetTimer(host,91,300,nullptr);
     printf("systemDpi=%u scale=%.2f mode=%d\n",systemDpi(),ui.scale,mode);
     fflush(stdout);
     for(int i=0;i<rounds;i++){
-        if(secs>=60)pump(30000);
-        polls=layouts=frames=cycles=0;durations.clear();
+        pump(secs>=60?30000:5000);
+        polls=layouts=frames=cycles=scans=0;durations.clear();
         auto a=sample();
         for(int j=0;j<secs;j+=60){
             pump(min(60,secs-j)*1000);
             auto t=sample();
-            printf("sample %d %.3f %.3f %lu %lu %lu\n",j+60,t.privateMB,t.working,t.gdi,t.user,t.handles);
+            printf("sample %d %.3f %.3f %lu %lu %lu\n",min(j+60,secs),t.privateMB,t.working,t.gdi,t.user,t.handles);
             fflush(stdout);
         }
         auto b=sample();
         std::sort(durations.begin(),durations.end());
         auto percentile=[](double p){return durations.empty()?0:durations[size_t(ceil(p*durations.size()))-1];};
-        printf("data %d %llu %.5f %.3f %.3f %lu %lu %lu %zu %.4f %.4f %d %d %d %d\n",i,b.ms-a.ms,
+        printf("data %d %llu %.5f %.3f %.3f %lu %lu %lu %zu %.4f %.4f %d %d %d %d %d\n",i,b.ms-a.ms,
               (b.cpu-a.cpu)*.01/(b.ms-a.ms),b.privateMB,b.working,b.gdi,b.user,b.handles,durations.size(),
-              percentile(.5),percentile(.95),polls,layouts,frames,cycles);
+              percentile(.5),percentile(.95),polls,layouts,frames,cycles,scans);
         fflush(stdout);
     }
     ShowWindow(host,SW_HIDE);

@@ -38,6 +38,7 @@ Panel demo(int scene,float scale){
     if(scene==10){p.data.level=-1;p.data.model=MiniSE;p.data.profile=byId(L"009f");}
     if(scene==11)p.page=Devices;
     if(scene==12)p.rate=1000;
+    if(scene==13)p.page=Appearance;
     p.motion.sync(1000,true,p.page==Main,p.data);
     return p;
 }
@@ -90,13 +91,57 @@ void trayPreview(){
                     ink.Clear(Color(0u));
                     trayArt(ink,h,n!=2,white,demo(n==1?1:0,1).data);
                 }
-                if(!white)blackEdge(icon.pixels,w,h);
                 g.DrawImage(&pic,left+21+n*92,25,w,h);
                 if(n!=2)canvas.stroke(left+99+n*92,26,left+99+n*92,56,white?0xff39444e:0xffbcc6cc,1);
             }
         }
     }
     if(output.Save(L"tray.png",&pngEncoder,nullptr)!=Ok)exit(2);
+}
+void iconSheet(){
+    Surface out(996,748);
+    {
+        Graphics g(out.memory);
+        g.Clear(Color(0xff101419));
+        Canvas c(g,1);
+        c.text(tr(L"托盘样式",L"Tray styles"),{32,12,300,50},22,bright,0,true);
+        c.text(L"FangTray   /   " FT_WIDE(FT_VERSION),{630,12,330,50},15,secondary,2,true,true);
+        c.stroke(32,68,964,68,lineColor,1);
+        c.text(tr(L"任务栏原尺寸",L"Actual size"),{186,76,216,38},14,secondary,1);
+        c.text(tr(L"宽图标   × 4",L"Wide   × 4"),{418,76,300,38},14,secondary,1);
+        c.text(tr(L"紧凑图标   × 4",L"Compact   × 4"),{734,76,230,38},14,secondary,1);
+        g.SetInterpolationMode(InterpolationModeNearestNeighbor);
+        for(int i=0;i<StyleCount;i++){
+            int top=119+i*116;
+            c.text(styleName(IconStyle(i)),{33,top,148,103},18,bright,0,true);
+            c.box(186,top,216,48,9,0xff0b2016);
+            c.box(186,top+55,216,48,9,0xffe7edf2);
+            c.box(418,top,300,103,10,0xff0b2016);
+            c.box(734,top,230,103,10,0xff0b2016);
+            for(int k=0;k<4;k++){
+                bool wide=k<2;
+                const int w=wide?32:16;
+                Reading sample;
+                sample.level=k%2==0?100:85;
+                sample.charging=k%2!=0;
+                for(int white=0;white<2;white++){
+                    Surface buf(w,16);
+                    Bitmap pic(w,16,w*4,PixelFormat32bppPARGB,buf.pixels);
+                    {
+                        Graphics ink(&pic);
+                        ink.Clear(Color(0u));
+                        trayArt(ink,16,wide,white!=0,sample,IconStyle(i));
+                    }
+                    g.DrawImage(&pic,207+k*49+(wide?0:6),top+(white?16:71),w,16);
+                    if(white)g.DrawImage(&pic,wide?434+140*k:768+(k-2)*98,top+19,w*4,64);
+                }
+            }
+        }
+        c.text(tr(L"示例为 100% 和充电中的 85%。右键打开设置，选择「托盘样式」即可切换。",L"Samples show 100% and 85% charging. Right-click the icon and choose Tray style."),{34,701,930,35},14,secondary);
+    }
+    GdiFlush();
+    Bitmap pic(out.w,out.h,out.w*4,PixelFormat32bppRGB,out.pixels);
+    if(pic.Save(english?L"tray-styles-en.png":L"tray-styles-cn.png",&pngEncoder,nullptr)!=Ok)exit(3);
 }
 int wmain(int argc,wchar_t**argv){
     GdiplusStartupInput in; ULONG_PTR token;
@@ -105,11 +150,15 @@ int wmain(int argc,wchar_t**argv){
     int trio[]={0,1,2},stages[]={1,1,1,1},states[]={12,1,2,3,4,5,6,7,8,9,10,11};
     for(int lang=0;lang<2;lang++){
         english=lang!=0;
+        iconSheet();
         wchar_t path[128];
         const wchar_t* locale=english?L"en":L"cn";
         StringCchPrintfW(path,128,L"preview-%ls.png",locale);
         montage(path,3,3,1.25f,trio);
         if(argc==1)continue;
+        int options[]={2,13};
+        StringCchPrintfW(path,128,L"styles-panel-%ls.png",locale);
+        montage(path,2,2,1.25f,options);
         StringCchPrintfW(path,128,L"phases-%ls.png",locale);
         montage(path,4,4,1,stages,true);
         for(int percent:{100,125,150,200}){

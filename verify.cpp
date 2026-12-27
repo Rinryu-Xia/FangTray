@@ -61,10 +61,11 @@ static bool receiveFake(HANDLE h,void* data,ULONG len){
 // Isolate Explorer calls so tests can drive the full tray update path.
 static HWND mockBar;
 static RECT mockSlot;
-static bool slotBusy;
+static bool slotBusy,slotCovered;
 static ULONGLONG mockNow=1000;
-static int shellChanges,uploads,hides;
+static int shellChanges,uploads,hides,locates;
 static HRESULT mockGetRect(const NOTIFYICONIDENTIFIER*,RECT* out){
+    ++locates;
     if(slotBusy)return E_FAIL;
     *out=mockSlot;
     return S_OK;
@@ -84,7 +85,7 @@ static BOOL countShow(HWND w,int mode){
 #define Shell_NotifyIconW mockShell
 #define FindWindowW(a,b) mockBar
 #define MonitorFromPoint(a,b) true
-#define WindowFromPoint(a) mockBar
+#define WindowFromPoint(a) (slotCovered?nullptr:mockBar)
 #define UpdateLayeredWindow countUpload
 #include "tray.h"
 #undef GetTickCount64
@@ -215,6 +216,17 @@ void trayTests(){
         printf("%s: 100 transitions, shell changes=%d, layered uploads=%d, hides=%d.\n",
                white?"white":"black",shellChanges,uploads,hides);
         assert(!shellChanges && !uploads && !hides);
+        // A foreground surface can cover a valid slot well beyond the
+        // 180 ms geometry retry window. It must not provoke an icon swap.
+        slotCovered=true;
+        for(int k=0;k<40;k++){
+            mockNow+=80;
+            active.update(test);
+            assert(active.wide && IsWindowVisible(active.strip));
+        }
+        slotCovered=false;
+        active.update(test);
+        assert(!shellChanges && !uploads && !hides);
         // A longer failure must still select a visible native icon.
         slotBusy=true;
         active.update(test);
@@ -230,9 +242,28 @@ void trayTests(){
         test.compact=true;
         active.update(test);
         assert(!active.wide && !IsWindowVisible(active.strip));
+        const auto savedIcon=active.icon.hIcon;
+        int probes=locates,notifies=shellChanges,initialUploads=uploads;
+        for(int frameNumber=0;frameNumber<500;frameNumber++)active.update(test);
+        assert(!active.wide && active.added && active.icon.hIcon==savedIcon);
+        assert(probes==locates && notifies==shellChanges && initialUploads==uploads);
+        test.style=Pixel;
+        active.update(test);
+        active.update(test);
+        assert(active.added && !active.wide && shellChanges==notifies+1 && locates==probes);
+        active.added=false;
+        active.update(test,true);
+        assert(active.added && !active.wide && shellChanges==notifies+2);
         test.compact=false;
         active.update(test);
         assert(active.wide);
+        notifies=shellChanges;
+        initialUploads=uploads;
+        test.style=SystemInk;
+        active.update(test);
+        active.update(test);
+        assert(uploads==initialUploads+1 && shellChanges==notifies);
+        puts("Compact: 500 stable checks without lookup or replacement. Style and restart OK.");
         mockSlot.left+=40;mockSlot.right+=40;
         int previousUploads=uploads;
         active.update(test);
@@ -263,32 +294,48 @@ void trayTests(){
         active.close();
     }
     DestroyWindow(bar);
-    for(bool wide:{false,true})for(int h:{16,20,24,32})for(bool charging:{false,true}){
+    int cases=0;
+    for(IconStyle style:{SystemInk,Soft,Crisp,Pixel,Capsule})
+    for(bool white:{false,true})for(bool wide:{false,true})for(int h:{16,20,24,32})for(bool charging:{false,true}){
         int w=wide?2*h:h;
         Surface dib(w,h);
         assert(dib.pixels);
         test.data.charging=charging;
         Bitmap image(w,h,w*4,PixelFormat32bppPARGB,dib.pixels);
-        {
-            Graphics g(&image);
-            g.Clear(Color(0u));
-            trayArt(g,h,wide,false,test.data);
+        for(int battery=-1;battery<=100;battery++){
+            test.data.level=battery;
+            {
+                Graphics g(&image);
+                g.Clear(Color(0u));
+                trayArt(g,h,wide,white,test.data,style);
+            }
+            int solid=0,clear=0;
+            for(int i=0;i<w*h;i++){
+                BYTE* p=dib.pixels+4*i;
+                assert(p[0]<=p[3] && p[1]<=p[3] && p[2]<=p[3]);
+                if(style!=Capsule){
+                    // Transparent styles are single-ink. Check every pixel,
+                    // including antialiasing around the wheel and digits.
+                    int expected=white?p[3]:0;
+                    assert(abs(p[0]-expected)<=1 && abs(p[1]-expected)<=1 && abs(p[2]-expected)<=1);
+                }
+                solid+=p[3]>190;
+                clear+=p[3]==0;
+            }
+            assert(solid>=8 && clear);
+            if(style==SystemInk && h==16 && battery==100 && !charging){
+                // Match one opaque taskbar stem. Its neighbours are clear.
+                int column=wide?17:3;
+                auto alpha=[&](int x){return dib.pixels[4*((wide?8:11)*w+x)+3];};
+                assert(alpha(column)==255 && !alpha(column-1) && !alpha(column+1));
+            }
+            cases++;
         }
-        blackEdge(dib.pixels,w,h);
-        int black=0,light=0,clear=0;
-        for(int i=0;i<w*h;i++){
-            BYTE* p=dib.pixels+4*i;
-            assert(p[0]==p[1] && p[1]==p[2] && p[2]<=p[3]);
-            black+=p[3]-p[0]>120;
-            light+=p[0]>60;
-            clear+=p[3]==0;
-        }
-        assert(black && light && clear);
         HICON handle=nullptr;
         assert(image.GetHICON(&handle)==Ok && handle);
         DestroyIcon(handle);
     }
-    puts("Tray z-order, hide and move recovery OK for both colors. 16 contrast tests OK.");
+    printf("Tray recovery, 3.2s overlay, both colors and %d icon renders OK.\n",cases);
 }
 void deviceSafetyTests(){
     Reading mouse;
@@ -330,6 +377,79 @@ void deviceSafetyTests(){
     assert(attempt(mouse,mouse,0,500) && writes==1);
     failAck=false;
     puts("Mock timeout, rejection, stale identity, read-only, failed readback and live verification OK.");
+}
+void cacheTests(){
+    OpenRead cache;
+    Request r{};
+    Reading device;
+    device.model=DeathAdder;
+    device.x=device.y=800;device.hz=1000;
+    device.profile=byId(L"00c3");device.level=82;
+    assert(cache.plan(device,100)==OpenRead::Rescan);
+    r.scan=r.details=true;
+    cache.record(r,device,true,100);
+    assert(cache.plan(device,2099)==OpenRead::Reuse);
+    assert(cache.plan(device,2100)==OpenRead::Read);
+    r.scan=r.details=false;
+    cache.record(r,device,false,2101);
+    assert(cache.plan(device,2102)==OpenRead::Read);
+    r.details=true;
+    cache.record(r,device,false,15000);
+    assert(cache.plan(device,15099)==OpenRead::Reuse);
+    assert(cache.plan(device,15100)==OpenRead::Rescan);
+    cache.record(r,device,true,15101);
+    assert(cache.plan(device,15102)==OpenRead::Rescan);
+    r.scan=true;
+    cache.record(r,device,false,15102);
+    auto bad=device;bad.level=-1;
+    assert(cache.plan(bad,15103)==OpenRead::Rescan);
+    bad=device;bad.hz=0;
+    assert(cache.plan(bad,15103)==OpenRead::Rescan);
+    bad=device;bad.bluetooth=true;
+    assert(cache.plan(bad,15103)==OpenRead::Rescan);
+    bad=device;bad.profile=sharedProfile(device.profile);
+    assert(cache.plan(bad,15103)==OpenRead::Rescan);
+    r.rate=500;
+    cache.record(r,device,false,15103);
+    assert(cache.plan(device,15104)==OpenRead::Rescan);
+    puts("Rapid reopen: read/scan deadlines, write, identity, missing and read-only results OK.");
+}
+void styleTests(){
+    for(bool en:{false,true})for(bool white:{false,true})for(int dpi:{96,120,144,192}){
+        english=en;
+        Panel p;
+        p.scale=dpi/96.f;p.white=white;p.page=Appearance;
+        int w=int(width*p.scale+.5f),h=int(height*p.scale+.5f);
+        PanelRenderer cached;
+        Surface reference(w,h);
+        assert(cached.prepare(p,w,h));
+        const auto first=cached.builds;
+        for(int i=1;i<=StyleCount;i++){
+            p.style=IconStyle(i%StyleCount);
+            cached.dirty=true;
+            assert(cached.prepare(p,w,h) && cached.builds==first);
+            assert(p.hit(30,110+60*(i%StyleCount))==FirstStyle+i%StyleCount);
+            Panel independent=p;
+            {Graphics g(reference.memory);independent.draw(g);}
+            GdiFlush();
+            if(memcmp(reference.pixels,cached.base.pixels,size_t(w)*h*4)){
+                for(int n=0;n<w*h;n++)if(memcmp(reference.pixels+n*4,cached.base.pixels+n*4,4)){
+                    fprintf(stderr,"Style diff dpi=%d language=%d white=%d style=%d x=%d y=%d\n",dpi,en,white,i,n%w,n/w);
+                    break;
+                }
+                assert(false);
+            }
+        }
+        p.white=!white;cached.dirty=true;
+        assert(cached.prepare(p,w,h) && cached.builds==first+1);
+        p.focus=FirstStyle;cached.dirty=true;
+        assert(cached.prepare(p,w,h) && cached.builds==first+2);
+        p.focus=None;p.page=Preferences;cached.dirty=true;
+        assert(cached.prepare(p,w,h) && cached.builds==first+3);
+    }
+    english=false;
+    fonts.clear();
+    puts("80 incremental style updates match full rendering, 4 scales, both colors/locales.");
 }
 void animationTests(){
     Reading r=ui.data;
@@ -382,15 +502,24 @@ void animationTests(){
         assert(n==ui.count && ui.hit(40,269)==FirstPreset && renderer.builds==drawCount);
         assert(fonts.created==creations);
         assert(renderer.charge.used>100 && !renderer.band.pixels);
+        for(int k=0;k<64;k++)for(int j=renderer.charge.sector[k];j<renderer.charge.sector[k+1];j++)
+            assert(renderer.charge.samples[j].phase>>10==k);
         for(int deg=0;deg<360;deg++){
             float a=deg/360.f;
             Box clip=ChargeLayer::bounds(a);
+            int visited=0,expected=0;
+            renderer.charge.arc(WORD(int(a*65536)),[&](const auto& item,int tail){
+                assert(tail>=0 && tail<5400 && tail==WORD(int(a*65536)-item.phase));
+                ++visited;
+            });
             for(int i=0;i<renderer.charge.used;i++){
                 const auto& sample=renderer.charge.samples[i];
                 if(WORD(int(a*65536.f)-sample.phase)>=5400)continue;
+                ++expected;
                 int x=sample.index%px(width),y=sample.index/px(width);
                 assert(clip.hit(int((x+.5f)/ui.scale),int((y+.5f)/ui.scale)));
             }
+            assert(visited==expected && visited>0);
         }
         RECT whole{0,0,px(width),px(height)};
         auto phase=m.sample(6830);
@@ -483,7 +612,7 @@ int wmain(){
     GdiplusStartupInput input;
     ULONG_PTR token;
     GdiplusStartup(&token,&input,nullptr);
-    trayTests();
+    trayTests();cacheTests();styleTests();
     WNDCLASSW cls{};
     cls.hInstance=GetModuleHandleW(nullptr);
     cls.lpszClassName=L"RenderTest";
@@ -509,6 +638,18 @@ int wmain(){
     UpdateWindow(host);
     assert(!ui.canApply() && ui.candidate==800);
     assert(ui.hit(40,269)==FirstPreset);
+    auto n=renderer.footers;
+    repaint();UpdateWindow(host);
+    assert(renderer.footers==n);
+    ui.time.wSecond=1;
+    repaint();UpdateWindow(host);
+    assert(renderer.footers==n+1);
+    ui.notify(L"Test");
+    repaint();UpdateWindow(host);
+    assert(renderer.footers==n+2);
+    ui.notify(L"");
+    repaint();UpdateWindow(host);
+    assert(renderer.footers==n+3);
     ui.data.profile=sharedProfile(byId(L"00c3"));
     ui.rate=500;
     assert(!ui.canRate() && !ui.editable());
@@ -538,6 +679,12 @@ int wmain(){
     activate(Settings);
     UpdateWindow(host);
     assert(ui.hit(75,80)==EditDpi);
+    assert(ui.hit(75,198)==PickStyle);
+    activate(PickStyle);UpdateWindow(host);
+    assert(ui.page==Appearance && ui.hit(40,408)==White && ui.hit(40,445)==Compact);
+    for(int i=0;i<StyleCount;i++)assert(ui.hit(180,110+60*i)==FirstStyle+i);
+    navigate(VK_ESCAPE);UpdateWindow(host);
+    assert(ui.page==Preferences && ui.hit(343,29)==Refresh);
     activate(Choose);
     UpdateWindow(host);
     assert(ui.hit(90,184)==AutoMouse+DeathAdder);

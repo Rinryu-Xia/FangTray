@@ -1,14 +1,15 @@
 #pragma once
 constexpr int width=384,height=514;
-enum Page { Main, Preferences, Devices };
+enum Page { Main, Preferences, Devices, Appearance };
 enum Action {
     None, Choose, Settings, Back, Refresh, Minimum, Maximum, Apply, Undo,
     White, Compact, Login, ExitApp, EditDpi, Language, LowBattery, ApplyRate, PickRate, Next, Previous,
-    Animations, ResetDpi, ResetRate, Input, FirstPreset=30, FirstRate=40, AutoMouse=60
+    Animations, ResetDpi, ResetRate, Input, PickStyle, FirstStyle=25, FirstPreset=30, FirstRate=40, AutoMouse=60
 };
 constexpr int presets[]={400,800,1600,3200,6400};
 struct Control { Box area; int action; };
 struct Panel {
+    IconStyle style=SystemInk;
     Motion motion;
     int down=None;
     bool refreshing=false;
@@ -208,7 +209,7 @@ struct Panel {
         y+=(h-44)/2;
         auto ink=action==ExitApp?0xffffa097:page==Devices && mark?mint:bright;
         if(action==Refresh)c.refresh(34,y+22,secondary);
-        else c.glyph(action==EditDpi?Glyph::Aim:action==PickRate?Glyph::Wave:action==White?Glyph::Palette:
+        else c.glyph(action==EditDpi?Glyph::Aim:action==PickRate?Glyph::Wave:action==PickStyle?Glyph::Spark:action==White?Glyph::Palette:
             action==Compact?Glyph::Grid:action==Animations?Glyph::Spark:action==LowBattery?Glyph::Battery:
             action==Login||action==ExitApp?Glyph::Power:action==Language?Glyph::Globe:Glyph::Mouse,
             34,y+22,action==ExitApp || page==Devices?ink:secondary);
@@ -226,10 +227,46 @@ struct Panel {
             c.circle(mark?339:323,y+22,7,mark?bg:bright);
         }
     }
+    void styleRow(Canvas& c,int i,bool preview){
+        int y=85+i*60;
+        bool selected=style==IconStyle(i);
+        auto layer=c.g.Save();
+        if(preview)control({14,y,356,54},FirstStyle+i);
+        else{
+            // Keep the already rasterized samples. Leave room to repaint
+            // the rounded preview card's antialiased outer corners.
+            c.g.ExcludeClip(RectF(158.f,y+12.f,144.f,30.f));
+            SolidBrush clear(bg);
+            c.g.FillRectangle(&clear,12,y-2,360,58);
+        }
+        c.box(14,y,356,54,11,selected?active:plane,selected?0xff468976:0);
+        c.text(styleName(IconStyle(i)),{29,y,117,54},15,selected?mint:bright,0,true);
+        c.box(151,y+5,168,44,8,white?0xff101519:0xffebeff2);
+        if(preview)for(int j=0;j<3;j++){
+            auto saved=c.g.Save();
+            c.g.TranslateTransform(160.f+57*j,y+15.f);
+            Reading sample;
+            sample.level=j==1?85:100;
+            sample.charging=j==1;
+            trayArt(c.g,24,j!=2,white,sample,IconStyle(i));
+            c.g.Restore(saved);
+        }
+        if(selected)c.glyph(Glyph::Check,343,y+27,mint);
+        c.g.Restore(layer);
+    }
+    void styles(Canvas& c){
+        c.text(tr(L"点选后立即在任务栏生效",L"Select to update your taskbar"),{23,54,338,29},13,secondary);
+        for(int i=0;i<StyleCount;i++)styleRow(c,i,true);
+        row(c,389,White,tr(L"白色线条",L"White tray icon"),nullptr,white);
+        row(c,427,Compact,tr(L"紧凑显示",L"Compact icon"),nullptr,compact);
+        c.stroke(22,468,362,468,lineColor,1);
+        c.text(tr(L"深色任务栏建议选白色，浅色任务栏选黑色。",L"Use white on dark taskbars and black on light."),{22,471,342,36},13,secondary);
+    }
     void options(Canvas& c){
         bool hot=control({12,9,45,42},Back);
         c.arrow(31,30,-1,hot?mint:bright);
-        c.text(page==Devices?tr(L"显示鼠标",L"Mouse"):tr(L"设置",L"Settings"),{53,9,255,41},17,bright,0,true);
+        c.text(page==Appearance?tr(L"托盘样式",L"Tray style"):page==Devices?tr(L"显示鼠标",L"Mouse"):tr(L"设置",L"Settings"),{53,9,255,41},17,bright,0,true);
+        if(page==Appearance){styles(c);return;}
         if(page==Devices)c.stroke(22,58,362,58,lineColor,1);
         if(page==Devices){
             if(data.online()){
@@ -265,7 +302,9 @@ struct Panel {
         if(data.hz)StringCchPrintfW(hint,72,L"%d Hz",data.hz);else hint[0]=0;
         row(c,103,PickRate,tr(L"调节回报率",L"Polling rate"),hint);
         row(c,141,Choose,tr(L"显示鼠标",L"Mouse"),preference?nameOf(preference):tr(L"自动切换",L"Automatic"));
-        row(c,179,Refresh,tr(L"立即刷新",L"Refresh"));
+        row(c,179,PickStyle,tr(L"托盘样式",L"Tray style"),styleName(style));
+        control({323,11,40,36},Refresh);
+        c.refresh(343,29,secondary);
         row(c,225,White,tr(L"白色线条",L"White tray icon"),nullptr,white);
         row(c,263,Compact,tr(L"紧凑显示",L"Compact icon"),nullptr,compact);
         row(c,301,Animations,motion.system?tr(L"界面动效",L"Animations"):tr(L"动效 · 系统已关闭",L"Motion off in Windows"),nullptr,motion.enabled && motion.system);

@@ -5,6 +5,9 @@ struct ChargeLayer {
     struct Sample {unsigned index;DWORD original;WORD phase;BYTE opacity;};
     Sample* samples=nullptr;
     int used=0;
+    // Each active arc spans about 5.3 of these 64 equal sectors.
+    int sector[65]{};
+    static constexpr int tailLength=5400;
     float previous=-1,previousPulse=-1;
     // Half the tail spans 0.259 radians. A 23-unit radius covers both
     // antialiased edges, including the head and the 0/360 degree seam.
@@ -42,32 +45,60 @@ struct ChargeLayer {
                 samples[used++]={index,pixels[index],phase,BYTE(weight*255)};
             }
         }
+        // Group in place once per charge level/scale, without a second DIB.
+        std::fill_n(sector,65,0);
+        for(int i=0;i<used;i++)++sector[1+(samples[i].phase>>10)];
+        int next[64];
+        for(int k=0;k<64;k++){
+            next[k]=sector[k];
+            sector[k+1]+=sector[k];
+        }
+        for(int k=0;k<64;k++){
+            while(next[k]<sector[k+1]){
+                auto& s=samples[next[k]];
+                int dest=s.phase>>10;
+                if(dest==k)++next[k];
+                else std::swap(s,samples[next[dest]++]);
+            }
+        }
+    }
+    template<class Visit> void arc(WORD angle,Visit visit)const{
+        int first=WORD(angle-tailLength+1)>>10;
+        int last=angle>>10;
+        for(int k=first;;k=(k+1)&63){
+            for(int i=sector[k];i<sector[k+1];i++){
+                const auto& s=samples[i];
+                int tail=WORD(angle-s.phase);
+                if(tail<tailLength)visit(s,tail);
+            }
+            if(k==last)break;
+        }
     }
     void apply(Surface& dst,float scale,const MotionFrame& f){
         if(!f.charging && !samples)return;
         if(f.charging && previous==f.orbit && previousPulse==f.pulse)return;
         GdiFlush();
         if(!samples)build(dst,scale);
+        if(!samples)return;
         DWORD* pixels=reinterpret_cast<DWORD*>(dst.pixels);
         const WORD angle=WORD(int(f.orbit*65536.f));
-        const WORD last=WORD(int(previous*65536.f));
-        for(int i=0;i<used;i++){
-            const auto& s=samples[i];
+        if(previous>=0){
+            arc(WORD(int(previous*65536.f)),[&](const Sample& s,int){
+                if(!f.charging || WORD(angle-s.phase)>=tailLength)pixels[s.index]=s.original;
+            });
+        }
+        if(!f.charging){release();return;}
+        const int head=360+int(f.pulse*280);
+        arc(angle,[&](const Sample& s,int tail){
             DWORD old=s.original;
-            int tail=WORD(angle-s.phase);
-            if(!f.charging || tail>=5400){
-                if(WORD(last-s.phase)<5400)pixels[s.index]=old;
-                continue;
-            }
-            int alpha=s.opacity*(5400-tail)/5400;
-            DWORD tint=tail<360+int(f.pulse*280)?0xf0fff9:0x5cf8cc;
+            int alpha=s.opacity*(tailLength-tail)/tailLength;
+            DWORD tint=tail<head?0xf0fff9:0x5cf8cc;
             constexpr DWORD rb=0xff00ff,g=0xff00;
             DWORD blendRB=((old&rb)*(256-alpha)+(tint&rb)*alpha)>>8;
             DWORD blendG=((old&g)*(256-alpha)+(tint&g)*alpha)>>8;
             pixels[s.index]=(old&0xff000000)|(blendRB&rb)|(blendG&g);
-        }
-        if(!f.charging)release();
-        else if(samples){previous=f.orbit;previousPulse=f.pulse;}
+        });
+        previous=f.orbit;previousPulse=f.pulse;
     }
 };
 // A small cache key covers every value used by the battery illustration.
@@ -103,17 +134,42 @@ struct PanelRenderer {
     BodyKey body{Panel{}};
     Control saved[24]{};
     int savedCount=0;
-    float heroScale=0;
+    float heroScale=0,styleScale=0;
+    IconStyle lastStyle=SystemInk;
+    bool lastWhite=true,lastCompact=false,lastEnglish=false;
     bool dirty=true,footer=false;
+    // A cached main body already covers the other fields used by foot().
+    // Do not redraw an unchanged time after a rapid reopen.
+    static int plainTime(const Panel& p){
+        if(p.refreshing || p.error || *p.message)return -1;
+        return p.time.wHour*3600+p.time.wMinute*60+p.time.wSecond;
+    }
+    int drawnTime=-1;
     unsigned builds=0,patches=0,footers=0,heroes=0;
     void release(){
         charge.release();base.release();band.release();fonts.clear();
-        dirty=true;footer=false;heroScale=0;
+        dirty=true;footer=false;heroScale=styleScale=0;
     }
     bool prepare(Panel& p,int w,int h){
-        if(base.w!=w || base.h!=h){dirty=true;heroScale=0;charge.release();}
+        if(base.w!=w || base.h!=h){dirty=true;heroScale=styleScale=0;charge.release();}
         if(!base.ensure(w,h))return false;
+        if(dirty && p.page==Appearance && styleScale==p.scale && p.count &&
+                !p.focus && lastWhite==p.white && lastCompact==p.compact && lastEnglish==english){
+            if(lastStyle!=p.style){
+                Graphics g(base.memory);
+                Canvas c(g,p.scale);
+                p.styleRow(c,lastStyle,false);
+                p.styleRow(c,p.style,false);
+                lastStyle=p.style;
+                ++patches;
+            }
+            dirty=footer=false;
+        }
         if(dirty){
+            styleScale=p.page==Appearance && !p.focus?p.scale:0;
+            if(styleScale){
+                lastStyle=p.style;lastWhite=p.white;lastCompact=p.compact;lastEnglish=english;
+            }
             HeroKey next(p.data);
             bool keep=p.page==Main && heroScale==p.scale && hero.same(next);
             if(!keep){charge.release();if(p.page==Main)++heroes;}
@@ -123,13 +179,13 @@ struct PanelRenderer {
             if(keep && body.same(nextBody)){
                 p.count=savedCount;
                 std::copy_n(saved,savedCount,p.controls);
-                // A new read, toast or manual refresh can change the footer.
-                footer=true;
+                footer=drawnTime<0 || drawnTime!=plainTime(p);
             }else{
                 Graphics g(base.memory);
                 p.draw(g,keep);
                 if(p.page==Main){
                     static_assert(_countof(saved)==_countof(p.controls));
+                    drawnTime=plainTime(p);
                     body=nextBody;savedCount=p.count;
                     std::copy_n(p.controls,p.count,saved);
                 }
@@ -144,6 +200,8 @@ struct PanelRenderer {
             SolidBrush clear(bg);
             g.FillRectangle(&clear,0,459,width,height-459);
             p.foot(c,false);
+            if(p.focus==Refresh)c.box(324,469,38,34,7,0,mint);
+            drawnTime=plainTime(p);
             footer=false;
             ++footers;
         }

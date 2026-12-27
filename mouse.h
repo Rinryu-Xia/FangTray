@@ -275,13 +275,15 @@ public:
                 if(!fallback.model)fallback=r;
                 HANDLE h=CreateFileW(d.path,0,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr);
                 if(h==INVALID_HANDLE_VALUE){scanned=0;continue;}
-                bool samePair=true;
-                if(d.shared){
+                // Reopening a cached path must never skip the usage/report
+                // size check, including the pairing query on a shared dongle.
+                bool valid=compatible(h);
+                if(valid && d.shared){
                     const Profile* actual=resolveReceiver(h);
-                    samePair=actual && actual->model==r.model;
-                    if(!samePair)scanned=0;
+                    valid=actual && actual->model==r.model;
                 }
-                bool success=samePair && compatible(h) && exchange(h,job,r);
+                if(!valid)scanned=0;
+                bool success=valid && exchange(h,job,r);
                 CloseHandle(h);
                 if(success)return r;
             }

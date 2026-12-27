@@ -23,6 +23,26 @@ HFONT inputFont;
 HBRUSH editBrush;
 bool syncing=false,busy=false,rescan=false,quitting=false;
 ULONGLONG dismissed=0,lastDetails=0;
+// This cache only influences opening the panel. Explicit scans, device
+// notifications and writes never consult it.
+struct OpenRead {
+    ULONGLONG details=0,scan=0;
+    enum Plan { Reuse, Read, Rescan };
+    static bool complete(const Reading& d){
+        return d.profile && !d.readOnly() && d.hz && (d.x || !limitOf(d.model)) &&
+            (d.powered() || d.level>=0);
+    }
+    void record(const Request& request,const Reading& d,bool changed,ULONGLONG now){
+        if(changed || !complete(d) || request.target || request.rate){details=scan=0;}
+        if(request.target || request.rate || !complete(d))return;
+        if(request.details)details=now;
+        if(request.scan)scan=now;
+    }
+    Plan plan(const Reading& d,ULONGLONG now)const{
+        if(!complete(d) || !scan || now-scan>=15000)return Rescan;
+        return details && now-details<2000?Reuse:Read;
+    }
+} openRead;
 int pressed=None;
 HANDLE wake,worker;
 struct OwnedHandle {
@@ -211,9 +231,13 @@ void fill(int value){
     if(ui.edit){
         wchar_t text[18]=L"";
         if(value)StringCchPrintfW(text,18,L"%d",value);
-        syncing=true;
-        SetWindowTextW(ui.edit,text);
-        syncing=false;
+        wchar_t current[18]{};
+        GetWindowTextW(ui.edit,current,18);
+        if(wcscmp(current,text)){
+            syncing=true;
+            SetWindowTextW(ui.edit,text);
+            syncing=false;
+        }
     }
     repaint();
 }
@@ -227,6 +251,7 @@ void received(){
         result.profile!=ui.data.profile || result.bluetooth!=ui.data.bluetooth;
     if(identityChanged)ui.undo=0;
     const bool listChanged=ui.data.detected!=result.detected;
+    openRead.record(job,result,identityChanged || listChanged,GetTickCount64());
     if(listChanged)ui.offset=0;
     if(changed || identityChanged || rateChanged || listChanged){
         if(GetCapture()==host)ReleaseCapture();
@@ -271,7 +296,7 @@ void received(){
     const bool visible=IsWindowVisible(host);
     syncMotion(visible);
     if(tip || job.target || job.rate || listChanged)repaint();
-    else if(visible && ui.page!=Preferences){
+    else if(visible && (ui.page==Main || ui.page==Devices)){
         renderer.footer=true;
         RECT r{0,LONG(459*ui.scale),LONG(width*ui.scale+1),LONG(height*ui.scale+1)};
         InvalidateRect(host,&r,FALSE);
@@ -292,6 +317,16 @@ void page(Page dest){
 }
 void activate(int id){
     if(ui.writing)return;
+    if(id>=FirstStyle && id<FirstStyle+StyleCount && ui.page==Appearance){
+        const auto next=IconStyle(id-FirstStyle);
+        if(ui.style!=next){
+            ui.style=next;
+            savePref(L"TrayStyle",DWORD(ui.style));
+            tray.update(ui);
+        }
+        repaint();
+        return;
+    }
     if(id>=AutoMouse && id<AutoMouse+ModelCount){
         ui.preference=Model(id-AutoMouse);
         savePref(L"PreferredModel",ui.preference);
@@ -315,7 +350,8 @@ void activate(int id){
     case ResetDpi:fill(ui.data.x==ui.data.y?ui.data.x:0);ui.focus=None;break;
     case ResetRate:ui.rate=ui.data.hz;ui.notify(L"");ui.focus=None;break;
     case Settings:page(Preferences);break;
-    case Back:page(Main);break;
+    case PickStyle:page(Appearance);break;
+    case Back:page(ui.page==Appearance?Preferences:Main);break;
     case Choose:ui.offset=0;page(Devices);break;
     case Previous:ui.offset=max(0,ui.offset-5);break;
     case Next:ui.offset+=5;break;
@@ -360,7 +396,7 @@ void activate(int id){
     case White:
         ui.white=!ui.white;
         savePref(L"White",ui.white);
-        tray.update(ui,true);
+        tray.update(ui);
         break;
     case Compact:
         ui.compact=!ui.compact;
@@ -376,7 +412,7 @@ void activate(int id){
 void navigate(WPARAM key){
     if(key==VK_ESCAPE){
         if(ui.page==Main)ShowWindow(host,SW_HIDE);
-        else page(Main);
+        else page(ui.page==Appearance?Preferences:Main);
     }else if((key==VK_LEFT || key==VK_RIGHT) && !ui.writing && ui.page==Main){
         const int group=(ui.focus>=FirstRate && ui.focus<FirstRate+6)?FirstRate:
             (ui.focus>=FirstPreset && ui.focus<FirstPreset+5)?FirstPreset:None;
@@ -481,7 +517,10 @@ void openPanel(Page desired){
 #endif
     repaint();
     syncMotion(true);
-    poll(true);
+    const auto plan=openRead.plan(ui.data,GetTickCount64());
+    if(!busy){
+        if(plan!=OpenRead::Reuse)poll(plan==OpenRead::Rescan);
+    }else if(!job.details && plan!=OpenRead::Reuse)rescan=true;
 }
 LRESULT CALLBACK dispatch(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     if(explorerRestart && msg==explorerRestart){
@@ -552,13 +591,18 @@ LRESULT CALLBACK dispatch(HWND window,UINT msg,WPARAM wp,LPARAM lp){
         if(tray.icon.hWnd)tray.update(ui,true);
         return 0;
     case WM_DEVICECHANGE:
-        if(wp==DBT_DEVNODES_CHANGED || wp==DBT_DEVICEREMOVECOMPLETE || wp==DBT_DEVICEARRIVAL)
+        if(wp==DBT_DEVNODES_CHANGED || wp==DBT_DEVICEREMOVECOMPLETE || wp==DBT_DEVICEARRIVAL){
+            openRead={};
             SetTimer(window,deviceTimer,400,nullptr);
+        }
         return TRUE;
     case WM_POWERBROADCAST:
         readMotionPreferences();
         syncMotion(IsWindowVisible(window));
-        if(wp==PBT_APMRESUMEAUTOMATIC)SetTimer(window,deviceTimer,700,nullptr);
+        if(wp==PBT_APMRESUMEAUTOMATIC){
+            openRead={};
+            SetTimer(window,deviceTimer,700,nullptr);
+        }
         return TRUE;
     case completed:{
         {
@@ -672,6 +716,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int){
     ui.alert=readPref(L"LowBattery",0);
     ui.white=readPref(L"White",1)!=0;
     ui.compact=readPref(L"Compact",0)!=0;
+    DWORD style=readPref(L"TrayStyle",SystemInk);
+    if(style<StyleCount)ui.style=IconStyle(style);
     DWORD preferred=readPref(L"PreferredModel",0);
     if(preferred<ModelCount)ui.preference=Model(preferred);
     startup(false);

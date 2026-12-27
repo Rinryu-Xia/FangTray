@@ -38,32 +38,13 @@ struct Surface {
     ~Surface(){release();}
 };
 
-// Keep black strokes legible over dark/translucent taskbars without sampling
-// the desktop. Add white only behind the edge, never a filled background.
-inline void blackEdge(BYTE* pixels,int w,int h){
-    for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-        BYTE* p=pixels+4*(y*w+x);
-        int edge=0;
-        if(x)edge=max(edge,int(p[-1]));
-        if(x+1<w)edge=max(edge,int(p[7]));
-        if(y)edge=max(edge,int(p[3-4*w]));
-        if(y+1<h)edge=max(edge,int(p[3+4*w]));
-        // Black has zero RGB. Use its blue byte as scratch until all alpha reads finish.
-        p[0]=BYTE((edge*(255-p[3])*160+32512)/65025);
-    }
-    for(int i=0;i<w*h;i++){
-        BYTE* p=pixels+i*4;
-        p[1]=p[2]=p[0];
-        p[3]+=p[0];
-    }
-}
-
 struct Tray {
     NOTIFYICONDATAW icon{};
     HWND strip=nullptr;
     ULONGLONG retryUntil=0,lossWindow=0,cooldown=0;
     int losses=0;
     int renderedHeight=0;
+    IconStyle priorStyle=StyleCount;
     bool added=false,wide=false,tipPending=false;
     int priorLevel=-2,priorSize=0;
     bool priorPower=false;
@@ -77,7 +58,7 @@ struct Tray {
         strip=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
             L"STATIC",nullptr,WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     }
-    enum class Slot { Ready, Uncertain, Outside };
+    enum class Slot { Ready, Covered, Uncertain, Outside };
     Slot locate(RECT& slot,HWND& bar){
         NOTIFYICONIDENTIFIER id{sizeof(id),icon.hWnd,1,{}};
         if(Shell_NotifyIconGetRect(&id,&slot)!=S_OK)return Slot::Uncertain;
@@ -91,7 +72,7 @@ struct Tray {
         POINT test{slot.left+w/2,slot.top+2};
         if(!MonitorFromPoint(test,MONITOR_DEFAULTTONULL))return Slot::Outside;
         HWND hit=GetAncestor(WindowFromPoint(test),GA_ROOT);
-        return (hit==bar || hit==strip)?Slot::Ready:Slot::Uncertain;
+        return (hit==bar || hit==strip)?Slot::Ready:Slot::Covered;
     }
     bool aboveBar(HWND bar) const {
         if(!IsWindowVisible(strip) || !(GetWindowLongPtrW(strip,GWL_EXSTYLE)&WS_EX_TOPMOST))return false;
@@ -113,9 +94,8 @@ struct Tray {
             Bitmap b(size.cx,h,size.cx*4,PixelFormat32bppPARGB,dib.pixels);
             Graphics g(&b);
             g.Clear(Color(0u));
-            trayArt(g,h,true,panel.white,panel.data);
+            trayArt(g,h,true,panel.white,panel.data,panel.style);
         }
-        if(!panel.white)blackEdge(dib.pixels,size.cx,h);
         BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
         return UpdateLayeredWindow(strip,nullptr,&dest,&size,dib.memory,&origin,0,&blend,ULW_ALPHA);
     }
@@ -150,12 +130,27 @@ struct Tray {
         UINT dpi=GetDpiForWindow(icon.hWnd);
         int px=dpi?GetSystemMetricsForDpi(SM_CXSMICON,dpi):GetSystemMetrics(SM_CXSMICON);
         bool powered=s.powered() && s.online();
-        bool changed=powered!=priorPower || priorLevel!=s.level || priorWhite!=panel.white || priorCharge!=s.charging || px!=priorSize;
+        const bool readingChanged=powered!=priorPower || priorLevel!=s.level || priorCharge!=s.charging;
+        const bool changed=readingChanged || panel.style!=priorStyle || priorWhite!=panel.white || px!=priorSize;
         RECT slot;
         HWND bar=nullptr;
         const auto now=GetTickCount64();
         if(panel.compact || !added){losses=0;cooldown=0;}
         Slot state=added && strip && !panel.compact && now>=cooldown?locate(slot,bar):Slot::Outside;
+        // A menu or capture surface can cover a perfectly valid slot for
+        // seconds. Keep the existing pair in place and never raise it over
+        // another app. Missing shell geometry still uses the bounded retry.
+        if(state==Slot::Covered && wide && IsWindowVisible(strip)){
+            RECT actual{};
+            const int slotHeight=min(int(slot.right-slot.left)/2,int(slot.bottom-slot.top)-4);
+            if(GetWindowRect(strip,&actual) && renderedHeight==slotHeight &&
+                abs(slot.left+slot.right-actual.left-actual.right)<=1 &&
+                abs(slot.top+slot.bottom-actual.top-actual.bottom)<=1){
+                tipPending|=force || readingChanged;
+                retryUntil=0;
+                return;
+            }
+        }
         bool useStrip=state==Slot::Ready && place(slot,panel,changed,bar);
         // Keep the existing pair intact through a transient Explorer animation.
         // A user-requested compact mode or a real move to overflow is immediate.
@@ -182,16 +177,19 @@ struct Tray {
             {
                 Graphics g(&pic);
                 g.Clear(Color(0u));
-                if(!useStrip)trayArt(g,px,false,panel.white,s);
+                if(!useStrip)trayArt(g,px,false,panel.white,s,panel.style);
             }
-            if(!useStrip && !panel.white)blackEdge(dib.pixels,px,px);
             HICON next=nullptr;
             if(pic.GetHICON(&next)!=Ok || !next)return;
             wide=useStrip;
             if(icon.hIcon)DestroyIcon(icon.hIcon);
             icon.hIcon=next;
-        }else if(!force && !changed)return;
+        }
+        priorStyle=panel.style;
         priorPower=powered;priorLevel=s.level;priorWhite=panel.white;priorCharge=s.charging;priorSize=px;
+        // A style change only affects the wide bitmap. Keep the native
+        // placeholder and tooltip untouched unless their contents changed.
+        if(!replaceIcon && !force && !readingChanged)return;
         if(s.online()){
             if(s.level<0)StringCchPrintfW(icon.szTip,128,L"%ls\n%ls  ·  %ls",nameOf(s.model),s.mode(),s.status());
             else
@@ -212,6 +210,8 @@ struct Tray {
         if(!replaceIcon)update.uFlags=NIF_TIP;
         added=Shell_NotifyIconW(modifying?NIM_MODIFY:NIM_ADD,&update);
         if(!added)added=Shell_NotifyIconW(modifying?NIM_ADD:NIM_MODIFY,&icon);
+        if(!modifying && added && icon.hWnd && !panel.compact)
+            SetTimer(icon.hWnd,retryLayout,80,nullptr);
         if(!wide && strip && IsWindowVisible(strip))ShowWindow(strip,SW_HIDE);
         if(!added && wide){ShowWindow(strip,SW_HIDE);wide=false;}
     }

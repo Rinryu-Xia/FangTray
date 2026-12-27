@@ -8,13 +8,13 @@ Viper and DeathAdder series · Windows 10 / 11 x64 · 简体中文 / English
 
 <img src="tray.png" width="404" alt="Battery, charging and compact icons on dark and light taskbars">
 
-**[Download for Windows](https://github.com/Rinryu-Xia/FangTray/releases/latest/download/ViperBattery.exe)** · [Release notes and hashes](https://github.com/Rinryu-Xia/FangTray/releases/latest) · [Device matrix](COMPATIBILITY.md) · [简体中文](README.md)
+**[Download for Windows x64](https://github.com/Rinryu-Xia/FangTray/releases/latest/download/ViperBattery.exe)** · [3.2.2 release notes and hashes](https://github.com/Rinryu-Xia/FangTray/releases/tag/v3.2.2) · [Device matrix](COMPATIBILITY.md) · [简体中文](README.md)
 
 </div>
 
 ![Wireless Viper, charging DeathAdder and preferences. Sample readings rendered by the app.](preview-en.png)
 
-FangTray is a portable Win32 utility. It runs as the current user, with no background service, account or network connection. The thin tray outline is white by default. You can switch to black or use the compact Windows icon. [Watch the charging indicator](https://github.com/Rinryu-Xia/FangTray/releases/download/v3.2.0/motion-en.mp4)
+FangTray is a portable Win32 utility. It runs as the current user, with no background service, account or network connection. The tray shows the battery percentage and a lightning bolt while charging. [Watch the charging indicator](https://github.com/Rinryu-Xia/FangTray/releases/download/v3.2.2/motion-en.mp4)
 
 ## Get started
 
@@ -23,6 +23,27 @@ FangTray is a portable Win32 utility. It runs as the current user, with no backg
 3. Click the model name to choose a preferred mouse. Automatic mode prefers wired devices. A green dot identifies the current mouse. A check marks the saved preference. Two units of the same model cannot be picked separately.
 
 To update, quit via Settings, replace the executable in place and relaunch. To uninstall, disable launch at sign-in, quit and delete the file. Preferences remain in `HKCU\Software\ViperBatterySE`.
+
+## Choose a tray style
+
+**Right-click the icon → [Tray style](styles-panel-en.png)**. Selecting a style applies and saves it immediately. By default, FangTray uses the white System style on a transparent background. Turn on **Compact icon** for the smaller Windows notification icon.
+
+**Use white on dark taskbars and black on light ones.** The transparent styles use a single color without an outline, so black strokes can disappear against a dark wallpaper. If the background changes often, try **D Contrast**.
+
+| Style | Appearance |
+| --- | --- |
+| System | Pixel-aligned strokes. Straight digit stems are one pixel wide on a 16-pixel-high icon. |
+| A Soft | Rounded Segoe UI Semibold numerals. |
+| B Crisp | Heavier strokes for the mouse and digits. |
+| C Pixel | Numerals on a 5 × 7 pixel grid. |
+| D Contrast | Light digits on a dark plate or dark digits on a light plate. |
+
+<details>
+<summary>Compare all five styles at actual size and 4× zoom</summary>
+
+![Wide and compact styles on dark and light taskbars, showing full charge and 85% while charging](tray-styles-en.png)
+
+</details>
 
 ## Check your device
 
@@ -45,13 +66,15 @@ FangTray checks the connected device and its settings again before writing, then
 
 ## Troubleshooting
 
-- **No battery reading** — Move the mouse, refresh, then try the original receiver or a USB data cable. Battery reads normally run every five seconds. The optional low battery alert triggers at 15% or below and resets on charging or at 20%.
-- **Icon placement** — Compact mode uses the native notification icon. Wide mode monitors foreground changes for alignment without reading window titles or content. [Report a display issue](https://github.com/Rinryu-Xia/FangTray/issues/new?template=display.yml).
+- **No battery reading** — Reopening within two seconds can reuse a recent complete reading. Move the mouse and click Refresh for a fresh scan. If necessary, try the original receiver or a USB data cable. The optional alert triggers at 15% or below when the mouse is not charging. It resets when charging starts or the battery reaches 20%.
+- **Icon placement** — Wide mode checks placement on foreground changes without reading window titles or content. If a menu covers a stable slot, FangTray keeps the current layout. It falls back to compact mode if there is too little space or the slot cannot be located reliably. [Report a display issue](https://github.com/Rinryu-Xia/FangTray/issues/new?template=display.yml).
 - **Motion** — The outer arc animates while the main panel is visible and charging below 100%. The inner arc tracks the actual battery level. Windows and app animation switches are respected.
 - **Diagnostics** — Quit the running instance, then start `.\ViperBattery.exe --check` in a writable folder. The first eight samples go to a new `native-check.txt`. Existing files are never overwritten. Review before sharing. Omit device paths, serial numbers and personal details. [Report a device issue](https://github.com/Rinryu-Xia/FangTray/issues/new?template=device.yml).
 
 ## Build and verify
 
-With MinGW-w64, `g++` and `windres` in PATH, run `.\build.cmd` and `.\test.cmd` in PowerShell. The tests use simulated hardware. See [contributing](CONTRIBUTING.md), [benchmarks](PERFORMANCE.md), [changes](CHANGELOG.md) and [security](SECURITY.md). [Report vulnerabilities privately](https://github.com/Rinryu-Xia/FangTray/security/advisories/new).
+With MinGW-w64, `g++` and `windres` in PATH, run `.\build.cmd` and `.\test.cmd` in PowerShell. Run `.\bench.cmd` to build the standalone [offline benchmark](PERFORMANCE.md). It uses simulated devices and offscreen windows.
+
+[Contributing](CONTRIBUTING.md) · [Changes](CHANGELOG.md) · [Security](SECURITY.md) · [Report vulnerabilities privately](https://github.com/Rinryu-Xia/FangTray/security/advisories/new)
 
 FangTray is an independent project unaffiliated with Razer. Trademarks belong to their respective owners. See [protocol references](README.md#来源与授权) for OpenRazer, battery-deck and the Windows SDK. Original code is available under the [MIT license](LICENSE).
