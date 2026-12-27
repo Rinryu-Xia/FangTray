@@ -276,7 +276,7 @@ void received(){
         }else ui.notify(tr(L"请核对设备和当前 DPI。",L"Check the device and DPI."),true);
     }
     showEdit();
-    if(tip || !tray.added)tray.update(ui,tip);
+    if(tip || !tray.added || tray.nativePending)tray.update(ui,tip);
     if(result.level>=20 || result.charging)notified[result.model]=false;
     if(ui.alert && result.level>=0 && result.level<=15 && !result.charging && !notified[result.model]){
         tray.lowBattery(result);
@@ -305,6 +305,7 @@ void received(){
     if(rescan){rescan=false;poll(true);}
 }
 void page(Page dest){
+    if(dest==Preferences)startup(false);
     ui.page=dest;
     ui.focus=ui.hover=None;
     ui.count=0;
@@ -443,7 +444,12 @@ void navigate(WPARAM key){
 LRESULT CALLBACK editProc(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
     if(m==WM_KEYDOWN && (wp==VK_RETURN || wp==VK_ESCAPE || wp==VK_TAB || wp==VK_UP || wp==VK_DOWN)){
         if(wp==VK_UP || wp==VK_DOWN)activate(wp==VK_UP?Maximum:Minimum);
-        else if(wp==VK_RETURN){SetFocus(host);activate(Apply);}
+        else if(wp==VK_RETURN){
+            if(!(lp&(1L<<30)) && ui.canApply()){
+                SetFocus(host);
+                activate(Apply);
+            }
+        }
         else navigate(wp);
         return 0;
     }
@@ -503,7 +509,6 @@ void openPanel(Page desired){
         SendMessageW(ui.edit,EM_SETLIMITTEXT,9,0);
         SetWindowSubclass(ui.edit,editProc,1,0);
     }
-    startup(false);
     ui.rate=ui.data.hz;
     if(!ui.writing)fill(ui.data.x==ui.data.y?ui.data.x:0);
     page(desired);
@@ -617,17 +622,29 @@ LRESULT CALLBACK dispatch(HWND window,UINT msg,WPARAM wp,LPARAM lp){
         if(HIWORD(wp)==EN_CHANGE && !syncing && (HWND)lp==ui.edit){
             wchar_t value[16]{};
             GetWindowTextW(ui.edit,value,16);
-            wchar_t* end=nullptr;
-            int n=wcstol(value,&end,10);
-            ui.candidate=(*end || n<0)?0:n;
+            // ES_NUMBER does not validate pasted text. Match the edit's
+            // nine-digit limit, even for programmatic WM_SETTEXT.
+            int n=0;
+            for(int i=0;value[i];++i){
+                if(i>=9 || value[i]<L'0' || value[i]>L'9'){n=0;break;}
+                n=10*n+int(value[i]-L'0');
+            }
+            ui.candidate=n;
             ui.notify(L"");
+            if(ui.editable() && !ui.valid() && *value){
+                wchar_t hint[96];
+                StringCchPrintfW(hint,96,tr(L"请输入 100 到 %d 之间的整数",L"Enter a number from 100 to %d"),limitOf(ui.data.model));
+                ui.notify(hint,true);
+            }
             repaint();
         }
         return 0;
     case WM_CTLCOLOREDIT:
         SetBkColor((HDC)wp,RGB(28,35,43));SetTextColor((HDC)wp,RGB(243,246,250));
         return (LRESULT)editBrush;
-    case WM_KEYDOWN:navigate(wp);return 0;
+    case WM_KEYDOWN:
+        if((wp==VK_RETURN || wp==VK_SPACE) && (lp&(1L<<30)))return 0;
+        navigate(wp);return 0;
     case WM_MOUSEMOVE:{
         int id=ui.hit(int(GET_X_LPARAM(lp)/ui.scale),int(GET_Y_LPARAM(lp)/ui.scale));
         if(ui.hover!=id){
@@ -720,11 +737,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int){
     if(style<StyleCount)ui.style=IconStyle(style);
     DWORD preferred=readPref(L"PreferredModel",0);
     if(preferred<ModelCount)ui.preference=Model(preferred);
-    startup(false);
     wake=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     if(wake)worker=CreateThread(nullptr,0,inspectMouse,nullptr,0,nullptr);
     if(!worker){DestroyWindow(host);joinWorker();return 4;}
     if(!wcscmp(args,L"--check")){
+        startup(false);
         HANDLE file=CreateFileW(L"native-check.txt",GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file!=INVALID_HANDLE_VALUE){
             int fd=_open_osfhandle(intptr_t(file),0);

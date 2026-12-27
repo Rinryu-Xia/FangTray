@@ -8,13 +8,13 @@ Viper and DeathAdder series · Windows 10 / 11 x64 · 简体中文 / English
 
 <img src="tray.png" width="404" alt="Battery, charging and compact icons on dark and light taskbars">
 
-**[Download for Windows x64](https://github.com/Rinryu-Xia/FangTray/releases/latest/download/ViperBattery.exe)** · [3.2.2 release notes and hashes](https://github.com/Rinryu-Xia/FangTray/releases/tag/v3.2.2) · [Device matrix](COMPATIBILITY.md) · [简体中文](README.md)
+**[Download for Windows x64](https://github.com/Rinryu-Xia/FangTray/releases/latest/download/ViperBattery.exe)** · [3.2.3 release notes and hashes](https://github.com/Rinryu-Xia/FangTray/releases/tag/v3.2.3) · [Device matrix](COMPATIBILITY.md) · [简体中文](README.md)
 
 </div>
 
 ![Wireless Viper, charging DeathAdder and preferences. Sample readings rendered by the app.](preview-en.png)
 
-FangTray is a portable Win32 utility. It runs as the current user, with no background service, account or network connection. The tray shows the battery percentage and a lightning bolt while charging. [Watch the charging indicator](https://github.com/Rinryu-Xia/FangTray/releases/download/v3.2.2/motion-en.mp4)
+FangTray is a portable Win32 utility. It runs as the current user, with no background service, account or network connection. The tray shows the battery percentage and a lightning bolt while charging. [Watch the charging indicator](https://github.com/Rinryu-Xia/FangTray/releases/download/v3.2.3/motion-en.mp4)
 
 ## Get started
 
@@ -27,6 +27,8 @@ To update, quit via Settings, replace the executable in place and relaunch. To u
 ## Choose a tray style
 
 **Right-click the icon → [Tray style](styles-panel-en.png)**. Selecting a style applies and saves it immediately. By default, FangTray uses the white System style on a transparent background. Turn on **Compact icon** for the smaller Windows notification icon.
+
+**Fullscreen games** — When a foreground game or browser fills the display containing the taskbar, FangTray hides the wide overlay and keeps its native tray icon. After you exit fullscreen or switch back to the desktop, the wide icon returns when its slot is available. Your Compact icon preference stays unchanged.
 
 **Use white on dark taskbars and black on light ones.** The transparent styles use a single color without an outline, so black strokes can disappear against a dark wallpaper. If the background changes often, try **D Contrast**.
 

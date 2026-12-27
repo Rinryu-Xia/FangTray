@@ -1,4 +1,5 @@
 #pragma once
+#include "fullscreen.h"
 constexpr UINT callback=WM_APP+7;
 constexpr UINT retryLayout=4;
 struct Surface {
@@ -46,6 +47,7 @@ struct Tray {
     int renderedHeight=0;
     IconStyle priorStyle=StyleCount;
     bool added=false,wide=false,tipPending=false;
+    bool fullscreen=false,nativePending=false;
     int priorLevel=-2,priorSize=0;
     bool priorPower=false;
     bool priorWhite=false,priorCharge=false;
@@ -55,16 +57,19 @@ struct Tray {
         icon.uID=1;
         icon.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;
         icon.uCallbackMessage=callback;
+    }
+    bool ensureStrip(){
+        if(strip)return true;
         strip=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
             L"STATIC",nullptr,WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        return strip!=nullptr;
     }
     enum class Slot { Ready, Covered, Uncertain, Outside };
-    Slot locate(RECT& slot,HWND& bar){
+    Slot locate(RECT& slot,HWND bar){
         NOTIFYICONIDENTIFIER id{sizeof(id),icon.hWnd,1,{}};
         if(Shell_NotifyIconGetRect(&id,&slot)!=S_OK)return Slot::Uncertain;
         int w=slot.right-slot.left,h=slot.bottom-slot.top;
         if(w<26 || h<20 || w>180 || h>300)return Slot::Uncertain;
-        bar=FindWindowW(L"Shell_TrayWnd",nullptr);
         RECT bounds;
         if(!bar || !GetWindowRect(bar,&bounds))return Slot::Uncertain;
         if(!IsWindowVisible(bar) || slot.left<bounds.left || slot.top<bounds.top ||
@@ -72,7 +77,7 @@ struct Tray {
         POINT test{slot.left+w/2,slot.top+2};
         if(!MonitorFromPoint(test,MONITOR_DEFAULTTONULL))return Slot::Outside;
         HWND hit=GetAncestor(WindowFromPoint(test),GA_ROOT);
-        return (hit==bar || hit==strip)?Slot::Ready:Slot::Covered;
+        return hit && (hit==bar || hit==strip)?Slot::Ready:Slot::Covered;
     }
     bool aboveBar(HWND bar) const {
         if(!IsWindowVisible(strip) || !(GetWindowLongPtrW(strip,GWL_EXSTYLE)&WS_EX_TOPMOST))return false;
@@ -133,10 +138,20 @@ struct Tray {
         const bool readingChanged=powered!=priorPower || priorLevel!=s.level || priorCharge!=s.charging;
         const bool changed=readingChanged || panel.style!=priorStyle || priorWhite!=panel.white || px!=priorSize;
         RECT slot;
-        HWND bar=nullptr;
         const auto now=GetTickCount64();
-        if(panel.compact || !added){losses=0;cooldown=0;}
-        Slot state=added && strip && !panel.compact && now>=cooldown?locate(slot,bar):Slot::Outside;
+        HWND bar=panel.compact?nullptr:FindWindowW(L"Shell_TrayWnd",nullptr);
+        fullscreen=!panel.compact && fullscreenOnBar(bar?bar:strip,fullscreen);
+        const bool suppress=panel.compact || fullscreen || !added;
+        if(suppress){
+            // Hide before any fallible allocation or shell operation. The
+            // native placeholder still needs replacing even after a failure.
+            if(strip && IsWindowVisible(strip))ShowWindow(strip,SW_HIDE);
+            if(panel.compact && strip){DestroyWindow(strip);strip=nullptr;}
+            nativePending|=wide;
+            wide=false;
+            losses=0;cooldown=0;
+        }
+        Slot state=!suppress && now>=cooldown?locate(slot,bar):Slot::Outside;
         // A menu or capture surface can cover a perfectly valid slot for
         // seconds. Keep the existing pair in place and never raise it over
         // another app. Missing shell geometry still uses the bounded retry.
@@ -151,7 +166,7 @@ struct Tray {
                 return;
             }
         }
-        bool useStrip=state==Slot::Ready && place(slot,panel,changed,bar);
+        bool useStrip=state==Slot::Ready && ensureStrip() && place(slot,panel,changed,bar);
         // Keep the existing pair intact through a transient Explorer animation.
         // A user-requested compact mode or a real move to overflow is immediate.
         if(wide && !useStrip && state!=Slot::Outside && pending()){
@@ -169,10 +184,21 @@ struct Tray {
         if(retryUntil && icon.hWnd)KillTimer(icon.hWnd,retryLayout);
         retryUntil=0;
         if(!useStrip && !wide && strip && IsWindowVisible(strip))ShowWindow(strip,SW_HIDE);
-        const bool replaceIcon=!added || useStrip!=wide || (changed && !useStrip) || px!=priorSize;
+        const bool replaceIcon=nativePending || !added || useStrip!=wide || (changed && !useStrip) || px!=priorSize;
         if(replaceIcon){
+            auto failed=[&](){
+                if(useStrip && !wide)ShowWindow(strip,SW_HIDE);
+                if(nativePending && added){
+                    // A borrowed resource keeps the tray entry accessible
+                    // until the next refresh can render a real reading.
+                    auto fallback=icon;
+                    fallback.uFlags=NIF_ICON;
+                    fallback.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1));
+                    if(fallback.hIcon)Shell_NotifyIconW(NIM_MODIFY,&fallback);
+                }
+            };
             Surface dib(px,px);
-            if(!dib.pixels)return;
+            if(!dib.pixels){failed();return;}
             Bitmap pic(px,px,px*4,PixelFormat32bppPARGB,dib.pixels);
             {
                 Graphics g(&pic);
@@ -180,7 +206,8 @@ struct Tray {
                 if(!useStrip)trayArt(g,px,false,panel.white,s,panel.style);
             }
             HICON next=nullptr;
-            if(pic.GetHICON(&next)!=Ok || !next)return;
+            if(pic.GetHICON(&next)!=Ok || !next){failed();return;}
+            nativePending=false;
             wide=useStrip;
             if(icon.hIcon)DestroyIcon(icon.hIcon);
             icon.hIcon=next;
@@ -229,5 +256,6 @@ struct Tray {
         Shell_NotifyIconW(NIM_DELETE,&icon);
         if(icon.hIcon)DestroyIcon(icon.hIcon);
         if(strip)DestroyWindow(strip);
+        *this=Tray{};
     }
 };

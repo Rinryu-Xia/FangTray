@@ -61,7 +61,30 @@ static bool receiveFake(HANDLE h,void* data,ULONG len){
 // Isolate Explorer calls so tests can drive the full tray update path.
 static HWND mockBar;
 static RECT mockSlot;
-static bool slotBusy,slotCovered;
+static bool slotBusy,slotCovered,failDib;
+static RECT screen={-10000,-11032,-8080,-9952},foregroundRect{};
+// Drive the production classifier, including its DWM and maximize paths.
+// Keep the window visible and offscreen, independent of the user's desktop.
+static HWND foreground;
+static RECT dwmFrame{};
+static bool noFocus,zoomed,cloaked;
+static HRESULT fakeDwm(HWND,DWORD attr,void* data,DWORD){
+    if(attr==DWMWA_CLOAKED){*static_cast<DWORD*>(data)=cloaked;return S_OK;}
+    if(attr!=DWMWA_EXTENDED_FRAME_BOUNDS || IsRectEmpty(&dwmFrame))return E_FAIL;
+    *static_cast<RECT*>(data)=dwmFrame;
+    return S_OK;
+}
+#define GetForegroundWindow() (noFocus?nullptr:foreground)
+#define GetMonitorInfoW(m,info) (((info)->rcMonitor=screen),TRUE)
+#define GetWindowRect(w,r) ((*(r)=foregroundRect),TRUE)
+#define IsZoomed(w) zoomed
+#define DwmGetWindowAttribute fakeDwm
+#include "fullscreen.h"
+#undef DwmGetWindowAttribute
+#undef IsZoomed
+#undef GetWindowRect
+#undef GetMonitorInfoW
+#undef GetForegroundWindow
 static ULONGLONG mockNow=1000;
 static int shellChanges,uploads,hides,locates;
 static HRESULT mockGetRect(const NOTIFYICONIDENTIFIER*,RECT* out){
@@ -87,7 +110,9 @@ static BOOL countShow(HWND w,int mode){
 #define MonitorFromPoint(a,b) true
 #define WindowFromPoint(a) (slotCovered?nullptr:mockBar)
 #define UpdateLayeredWindow countUpload
+#define CreateDIBSection(...) (failDib?nullptr:CreateDIBSection(__VA_ARGS__))
 #include "tray.h"
+#undef CreateDIBSection
 #undef GetTickCount64
 #undef ShowWindow
 #undef Shell_NotifyIconGetRect
@@ -174,7 +199,7 @@ void trayTests(){
     test.data.level=82;
     Tray sample;
     sample.init(nullptr);
-    assert(sample.strip);
+    assert(!sample.strip && sample.ensureStrip());
     for(bool white:{true,false}){
         test.white=white;
         sample.wide=sample.place(slot,test,true,bar);
@@ -240,8 +265,13 @@ void trayTests(){
         active.update(test);
         assert(active.wide && IsWindowVisible(active.strip));
         test.compact=true;
+        const HWND previous=active.strip;
+        failDib=true;
         active.update(test);
-        assert(!active.wide && !IsWindowVisible(active.strip));
+        assert(!active.wide && !active.strip && !IsWindow(previous) && active.nativePending);
+        failDib=false;
+        active.update(test);
+        assert(!active.nativePending && active.added && !active.strip);
         const auto savedIcon=active.icon.hIcon;
         int probes=locates,notifies=shellChanges,initialUploads=uploads;
         for(int frameNumber=0;frameNumber<500;frameNumber++)active.update(test);
@@ -293,6 +323,103 @@ void trayTests(){
         assert(active.icon.hIcon==oldIcon && active.wide);
         active.close();
     }
+    foreground=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"",
+        WS_POPUP,-10000,-11032,1920,1080,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    assert(foreground);
+    foregroundRect=screen;
+    assert(!fullscreenOnBar(bar,false)); // Invisible.
+    ShowWindow(foreground,SW_SHOWNOACTIVATE);
+    assert(fullscreenOnBar(bar,false)); // No DWM frame available.
+    dwmFrame=screen;
+    dwmFrame.bottom-=48;
+    assert(!fullscreenOnBar(bar,false)); // Invisible resize borders.
+    dwmFrame=screen;cloaked=true;
+    assert(!fullscreenOnBar(bar,false));
+    cloaked=false;zoomed=true;
+    SetWindowLongPtrW(foreground,GWL_STYLE,WS_VISIBLE|WS_OVERLAPPEDWINDOW);
+    assert(SetWindowPos(foreground,nullptr,0,0,0,0,flags|SWP_NOZORDER|SWP_FRAMECHANGED));
+    assert(!fullscreenOnBar(bar,false)); // Maximized with caption and auto-hide.
+    SetWindowLongPtrW(foreground,GWL_STYLE,WS_VISIBLE|WS_POPUP);
+    assert(fullscreenOnBar(bar,false)); // Maximized borderless.
+    zoomed=false;dwmFrame={};foregroundRect={};
+    tray.init(host);
+    slotCovered=true;
+    tray.update(ui);
+    tray.update(ui);
+    assert(tray.added && !tray.wide && !tray.strip);
+    slotCovered=false;
+    tray.update(ui);
+    assert(tray.wide && IsWindowVisible(tray.strip));
+    // Simulate a full screen on a different monitor, a maximized
+    // work area and the one-pixel gap left by auto-hide.
+    foregroundRect=screen;
+    OffsetRect(&foregroundRect,1920,0);
+    SendMessageW(host,foregroundChanged,0,0);
+    assert(tray.wide && !tray.fullscreen);
+    foregroundRect=screen;
+    for(int gap:{48,1}){
+        foregroundRect.bottom=screen.bottom-gap;
+        SendMessageW(host,WM_TIMER,layoutTimer,0);
+        assert(tray.wide && !tray.fullscreen);
+    }
+    slotBusy=true;
+    tray.update(ui);
+    assert(tray.retryUntil);
+    slotCovered=true;
+    foregroundRect=screen;
+    const int lookups=locates,paints=uploads;
+    failDib=true;
+    SendMessageW(host,foregroundChanged,0,0);
+    assert(tray.fullscreen && tray.nativePending && tray.added && !tray.wide);
+    assert(!tray.retryUntil && !IsWindowVisible(tray.strip));
+    failDib=false;
+    slotBusy=false;
+    SendMessageW(host,WM_TIMER,retryLayout,0);
+    assert(!tray.nativePending && !tray.wide && tray.added);
+    noFocus=true;
+    SendMessageW(host,WM_TIMER,settleTimer,0);
+    assert(tray.fullscreen);
+    noFocus=false;
+    for(int i=0;i<40;i++){
+        mockNow+=80;
+        if(i==5)tray.added=false;
+        if(i==9){ui.data.level=41;tray.update(ui,true);}
+        SendMessageW(host,WM_TIMER,layoutTimer,0);
+        assert(!tray.wide && !IsWindowVisible(tray.strip) && tray.added);
+    }
+    assert(lookups==locates && paints==uploads && tray.priorLevel==41 && !ui.compact);
+    ui.data.level=-1;
+    SendMessageW(host,foregroundChanged,0,0);
+    assert(!IsWindowVisible(tray.strip) && tray.added && !tray.wide);
+    slotCovered=false;
+    foregroundRect={};
+    SendMessageW(host,WM_TIMER,settleTimer,0);
+    assert(tray.wide && IsWindowVisible(tray.strip));
+    foregroundRect=screen;
+    SendMessageW(host,WM_TIMER,layoutTimer,0); // F11, no focus event.
+    assert(!tray.wide && tray.added && !IsWindowVisible(tray.strip));
+    foregroundRect={};
+    SendMessageW(host,foregroundChanged,0,0); // Alt+Tab.
+    assert(tray.wide && IsWindowVisible(tray.strip));
+    puts("DWM, cloak, maximized, auto-hide and covered cold start OK.");
+    puts("Fullscreen entry, DIB failure, refresh, restart, other display, settle and Alt+Tab OK.");
+    tray.close();
+    assert(!tray.added && !tray.strip && !tray.icon.hIcon);
+    test.compact=true;
+    Tray compact;
+    compact.init(nullptr);
+    compact.update(test);
+    assert(compact.added && !compact.strip);
+    for(int i=0;i<100;++i){
+        test.compact=false;
+        compact.update(test);
+        assert(compact.wide && IsWindowVisible(compact.strip));
+        test.compact=true;
+        compact.update(test);
+        assert(!compact.wide && !compact.strip && compact.added);
+    }
+    compact.close();
+    DestroyWindow(foreground);foreground=nullptr;
     DestroyWindow(bar);
     int cases=0;
     for(IconStyle style:{SystemInk,Soft,Crisp,Pixel,Capsule})
@@ -612,7 +739,7 @@ int wmain(){
     GdiplusStartupInput input;
     ULONG_PTR token;
     GdiplusStartup(&token,&input,nullptr);
-    trayTests();cacheTests();styleTests();
+    cacheTests();styleTests();
     WNDCLASSW cls{};
     cls.hInstance=GetModuleHandleW(nullptr);
     cls.lpszClassName=L"RenderTest";
@@ -620,6 +747,7 @@ int wmain(){
     RegisterClassW(&cls);
     host=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"Render",WS_POPUP|WS_CLIPCHILDREN,
         -10000,-10000,width,height,nullptr,nullptr,cls.hInstance,nullptr);
+    trayTests();
     ui.data.model=DeathAdder;
     ui.data.x=ui.data.y=800;
     ui.data.level=99;
@@ -670,10 +798,26 @@ int wmain(){
     assert(!ui.canRate());
     activate(FirstPreset+2);
     assert(ui.candidate==1600 && ui.canApply() && !job.target);
-    SetWindowTextW(ui.edit,L"30001");
-    assert(!ui.canApply());
+    for(auto invalid:{L"30001",L" 800",L"+800",L"800x",L"0000000800",L"999999999",L"99"}){
+        SetWindowTextW(ui.edit,invalid);
+        assert(!ui.canApply() && ui.error && *ui.message);
+        SendMessageW(ui.edit,WM_KEYDOWN,VK_RETURN,0);
+        assert(!job.target && !ui.writing);
+    }
+    ui.focus=FirstPreset;
+    SendMessageW(host,WM_KEYDOWN,VK_SPACE,1L<<30);
+    assert(ui.candidate==99);
+    ui.focus=None;
     SetWindowTextW(ui.edit,L"1234");
-    assert(ui.canApply() && ui.candidate==1234);
+    assert(ui.canApply() && !ui.error && ui.candidate==1234);
+    rescan=false;
+    SendMessageW(ui.edit,WM_KEYDOWN,VK_RETURN,1L<<30);
+    assert(!rescan && !job.target);
+    SendMessageW(ui.edit,WM_KEYDOWN,VK_UP,0);
+    assert(ui.candidate==1284);
+    SendMessageW(ui.edit,WM_KEYDOWN,VK_DOWN,0);
+    assert(ui.candidate==1234);
+    puts("DPI pasted text, bounds, keyboard steps and repeat suppression OK.");
     activate(Maximum);
     assert(ui.candidate==1284);
     activate(Settings);

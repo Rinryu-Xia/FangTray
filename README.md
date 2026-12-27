@@ -8,13 +8,13 @@
 
 <img src="tray.png" width="404" alt="深浅色任务栏上的电量、充电闪电和紧凑图标示例">
 
-**[下载 Windows x64 版](https://github.com/Rinryu-Xia/FangTray/releases/latest/download/ViperBattery.exe)**　·　[3.2.2 更新与校验](https://github.com/Rinryu-Xia/FangTray/releases/tag/v3.2.2)　·　[查找我的型号](COMPATIBILITY.md)　·　[English](README.en.md)
+**[下载 Windows x64 版](https://github.com/Rinryu-Xia/FangTray/releases/latest/download/ViperBattery.exe)**　·　[3.2.3 更新与校验](https://github.com/Rinryu-Xia/FangTray/releases/tag/v3.2.3)　·　[查找我的型号](COMPATIBILITY.md)　·　[English](README.en.md)
 
 </div>
 
 ![从左至右依次为毒蝰无线模式、炼狱蝰蛇充电模式、设置页。图中为演示数据。](preview-cn.png)
 
-单文件运行，无需管理员权限或后台服务。托盘数字显示电量百分比，充电时旁边会出现闪电。上图使用演示数据。[查看充电动效](https://github.com/Rinryu-Xia/FangTray/releases/download/v3.2.2/motion-cn.mp4)
+单文件运行，无需管理员权限或后台服务。托盘数字显示电量百分比，充电时旁边会出现闪电。上图使用演示数据。[查看充电动效](https://github.com/Rinryu-Xia/FangTray/releases/download/v3.2.3/motion-cn.mp4)
 
 ## 开始使用
 
@@ -29,6 +29,8 @@
 ## 选择托盘样式
 
 **右键图标 → [托盘样式](styles-panel-cn.png)**，点选后立即生效并保存。默认使用白色「系统」样式和透明背景。开启「紧凑显示」可改用 Windows 原生小图标。
+
+**全屏游戏**　当前台游戏或浏览器覆盖任务栏所在的整块屏幕时，FangTray 会收起宽图标，只保留 Windows 原生托盘图标。退出全屏或切回桌面后，宽图标会在托盘位置可用时自动恢复。这个过程不会更改「紧凑显示」设置。
 
 **深色任务栏建议用白线，浅色任务栏用黑线。** 透明样式已去掉反色描边，黑线在暗色背景上可能看不清。若任务栏随壁纸变色，试试带底色的「D 高对比」。
 
